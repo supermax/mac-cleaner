@@ -33,14 +33,19 @@ public struct ScanService: Sendable {
         self.extraSources = extraSources
     }
 
-    /// The full scan used by the window and the daily background scan: built-in locations plus discovery.
-    public static func standard(settings: MonitorSettings) -> ScanService {
+    /// The full scan used by the window and the daily background scan: built-in locations plus discovery
+    /// (project build output, unused apps, large old files). `runningBundleIDs` keeps open apps out of the list.
+    public static func standard(settings: MonitorSettings, runningBundleIDs: Set<String> = []) -> ScanService {
         let roots = settings.projectRoots.isEmpty
             ? ProjectArtifactScanner.defaultRoots()
             : settings.projectRoots.map { URL(fileURLWithPath: $0) }
         return ScanService(
             thresholds: settings.thresholds,
-            extraSources: [{ ProjectArtifactScanner(roots: roots).scan() }])
+            extraSources: [
+                { ProjectArtifactScanner(roots: roots).scan() },
+                { UnusedAppScanner(runningBundleIDs: runningBundleIDs).scan() },
+                { LargeFileScanner(excluding: roots).scan() },
+            ])
     }
 
     public func run() async -> ScanResult {

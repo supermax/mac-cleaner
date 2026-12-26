@@ -22,9 +22,13 @@ enum Fixture {
         return root
     }
 
-    /// Sets the modification date of `url`.
-    static func touch(_ url: URL, daysAgo: Int) throws {
+    /// Sets the modification date of `url`, and its access date too (pass `accessDaysAgo` to differ).
+    static func touch(_ url: URL, daysAgo: Int, accessDaysAgo: Int? = nil) throws {
         let date = Date().addingTimeInterval(-Double(daysAgo) * 86_400)
         try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        var values = URLResourceValues()
+        values.contentAccessDate = Date().addingTimeInterval(-Double(accessDaysAgo ?? daysAgo) * 86_400)
+        var mutable = url
+        try mutable.setResourceValues(values)
     }
 }

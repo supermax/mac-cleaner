@@ -77,7 +77,7 @@ final class CleanerViewModel: ObservableObject {
         let generation = scanGeneration
         isScanning = true
         status = "Scanning developer caches and project folders…"
-        let service = ScanService.standard(settings: MonitorSettings.load(from: .standard))
+        let service = ScanService.standard(settings: MonitorSettings.load(from: .standard), runningBundleIDs: RunningApps.bundleIDs())
         Task.detached(priority: .userInitiated) {
             let scan = await service.run()
             let results = scan.items
@@ -161,4 +161,11 @@ final class CleanerViewModel: ObservableObject {
         let formatter = ByteCountFormatter(); formatter.allowedUnits = [.useGB, .useMB, .useKB]; formatter.countStyle = .file
         return formatter
     }()
+}
+
+enum RunningApps {
+    /// Bundle ids of apps running now. Safe to call from any thread.
+    static func bundleIDs() -> Set<String> {
+        Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+    }
 }
