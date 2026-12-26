@@ -97,6 +97,9 @@ public struct CleanupTarget: Identifiable, Sendable {
     public var inUseChecks: [InUseCheck] = []
     /// Shown with its size only. It can't be ticked and is never moved to Trash; review it in Finder.
     public var isReportOnly: Bool = false
+    /// When set, the item is preselected only if nothing inside it changed after this date
+    /// (checked after measuring, so a recently used build folder stays unticked).
+    public var selectOnlyIfUnchangedSince: Date?
 
     public init(
         id: String,

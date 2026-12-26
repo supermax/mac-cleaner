@@ -1,0 +1,143 @@
+import Foundation
+import Testing
+@testable import DevSpaceCore
+
+/// Sets every file and folder under `root` (and `root`) to `daysAgo`.
+private func touchAll(_ root: URL, daysAgo: Int) throws {
+    let all = (FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.allObjects as? [URL]) ?? []
+    for url in all.reversed() { try Fixture.touch(url, daysAgo: daysAgo) }
+    try Fixture.touch(root, daysAgo: daysAgo)
+}
+
+private func scan(_ root: URL, maxDepth: Int = 6, isOnBootVolume: @escaping @Sendable (URL) -> Bool = { _ in true }) -> [CleanupTarget] {
+    ProjectArtifactScanner(roots: [root], maxDepth: maxDepth, isOnBootVolume: isOnBootVolume).scan()
+}
+
+private func named(_ targets: [CleanupTarget], _ suffix: String) -> CleanupTarget? {
+    targets.first { $0.url.path.hasSuffix(suffix) }
+}
+
+@Test func findsUnityLibrary() throws {
+    let root = try Fixture.makeTree(["Game/Assets/a.txt": 1, "Game/ProjectSettings/p.txt": 1, "Game/Library/x.bin": 10])
+    let lib = try #require(named(scan(root), "/Game/Library"))
+    #expect(lib.safety == .regenerable)
+    #expect(lib.category == .projects)
+    #expect(lib.title == "Game · Library")
+    #expect(lib.id == "project:" + lib.url.path)
+    #expect(lib.relatedBundleIDPrefixes.contains("com.unity3d.UnityEditor"))
+    guard case .unityProjectOpen(let projectRoot)? = lib.inUseChecks.first, lib.inUseChecks.count == 1 else {
+        Issue.record("expected one Unity check"); return
+    }
+    // The temp folder is reached through the /var → /private/var symlink; compare resolved paths.
+    #expect(URL(fileURLWithPath: projectRoot).resolvingSymlinksInPath().path == root.appending(path: "Game").resolvingSymlinksInPath().path)
+}
+
+@Test func staleRegenerableSelected() throws {
+    let root = try Fixture.makeTree(["Game/Assets/a.txt": 1, "Game/ProjectSettings/p.txt": 1, "Game/Library/x.bin": 10])
+    try touchAll(root, daysAgo: 40)
+    #expect(named(scan(root), "/Game/Library")?.defaultSelected == true)
+}
+
+@Test func recentProjectNotSelected() throws {
+    let root = try Fixture.makeTree(["Game/Assets/a.txt": 1, "Game/ProjectSettings/p.txt": 1, "Game/Library/x.bin": 10])
+    #expect(named(scan(root), "/Game/Library")?.defaultSelected == false)
+}
+
+@Test func recentLibraryKeepsProjectActive() async throws {
+    let root = try Fixture.makeTree(["Game/Assets/a.txt": 1, "Game/ProjectSettings/p.txt": 1, "Game/Library/old.bin": 10_000])
+    try touchAll(root, daysAgo: 40)
+    try Data("new".utf8).write(to: root.appending(path: "Game/Library/new.bin"))
+    let targets = scan(root)
+    let result = await ScanService(baseTargets: { targets }).run()
+    let lib = try #require(result.items.first { $0.target.url.path.hasSuffix("/Game/Library") })
+    #expect(lib.target.defaultSelected == false)
+}
+
+@Test func unreadableStaleLibraryNotSelected() async throws {
+    let root = try Fixture.makeTree(["Game/Assets/a.txt": 1, "Game/ProjectSettings/p.txt": 1, "Game/Library/x.bin": 10_000, "Game/Library/locked/y.bin": 10])
+    try touchAll(root, daysAgo: 40)
+    let locked = root.appending(path: "Game/Library/locked")
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+    let targets = scan(root)
+    #expect(named(targets, "/Game/Library")?.defaultSelected == true)
+    let result = await ScanService(baseTargets: { targets }).run()
+    let lib = try #require(result.items.first { $0.target.url.path.hasSuffix("/Game/Library") })
+    #expect(lib.target.defaultSelected == false)
+}
+
+@Test func unityBuildsNeverSelected() throws {
+    let root = try Fixture.makeTree(["Game/Assets/a.txt": 1, "Game/ProjectSettings/p.txt": 1, "Game/Builds/app.ipa": 10])
+    try touchAll(root, daysAgo: 400)
+    let builds = try #require(named(scan(root), "/Game/Builds"))
+    #expect(builds.safety == .reviewRequired)
+    #expect(builds.defaultSelected == false)
+}
+
+@Test func genericBuildAndDistReviewRequired() throws {
+    let root = try Fixture.makeTree([
+        "web/package.json": 1, "web/dist/a.js": 1, "web/node_modules/x/i.js": 1,
+        "android/build.gradle": 1, "android/build/out.apk": 1,
+        "tool/Tool.csproj": 1, "tool/bin/Tool.dll": 1,
+    ])
+    try touchAll(root, daysAgo: 400)
+    let targets = scan(root)
+    for suffix in ["/web/dist", "/android/build", "/tool/bin"] {
+        let t = try #require(named(targets, suffix), "missing \(suffix)")
+        #expect(t.safety == .reviewRequired, "\(suffix)")
+        #expect(t.defaultSelected == false, "\(suffix)")
+    }
+    #expect(named(targets, "/web/node_modules")?.safety == .regenerable)
+}
+
+@Test func nestedMonorepoProjectsFound() throws {
+    let root = try Fixture.makeTree([
+        "repo/package.json": 1, "repo/node_modules/a/i.js": 1,
+        "repo/packages/web/package.json": 1, "repo/packages/web/node_modules/b/i.js": 1,
+    ])
+    let modules = scan(root).filter { $0.url.lastPathComponent == "node_modules" }
+    #expect(modules.count == 2)
+}
+
+@Test func unityInsideNodeRepo() throws {
+    let root = try Fixture.makeTree(["repo/package.json": 1, "repo/Game/Assets/a": 1, "repo/Game/ProjectSettings/p": 1, "repo/Game/Library/x": 1])
+    #expect(named(scan(root), "/repo/Game/Library") != nil)
+}
+
+@Test func doesNotDescendIntoArtifacts() throws {
+    let root = try Fixture.makeTree(["repo/package.json": 1, "repo/node_modules/pkg/package.json": 1, "repo/node_modules/pkg/node_modules/dep/i.js": 1])
+    let targets = scan(root)
+    #expect(targets.count == 1)
+    #expect(named(targets, "/repo/node_modules") != nil)
+}
+
+@Test func symlinkLoopTerminates() throws {
+    let root = try Fixture.makeTree(["repo/package.json": 1, "repo/node_modules/a": 1, "repo/sub/": 0])
+    try FileManager.default.createSymbolicLink(at: root.appending(path: "repo/sub/loop"), withDestinationURL: root.appending(path: "repo"))
+    #expect(scan(root).count == 1)
+}
+
+@Test func skipsOtherVolumes() throws {
+    let root = try Fixture.makeTree(["ext/repo/package.json": 1, "ext/repo/node_modules/a": 1, "local/package.json": 1, "local/node_modules/a": 1])
+    let targets = scan(root, isOnBootVolume: { !$0.path.contains("/ext") })
+    #expect(targets.count == 1)
+    #expect(named(targets, "/local/node_modules") != nil)
+}
+
+@Test func respectsMaxDepth() throws {
+    let root = try Fixture.makeTree(["a/b/c/repo/package.json": 1, "a/b/c/repo/node_modules/x": 1])
+    #expect(scan(root, maxDepth: 2).isEmpty)
+    #expect(scan(root, maxDepth: 6).count == 1)
+}
+
+@Test func csprojInsideUnityIgnored() throws {
+    let root = try Fixture.makeTree(["Game/Assets/a": 1, "Game/ProjectSettings/p": 1, "Game/Game.csproj": 1, "Game/obj/x": 1, "Game/bin/y": 1])
+    let targets = scan(root)
+    #expect(named(targets, "/Game/bin") == nil)
+    #expect(named(targets, "/Game/obj")?.safety == .regenerable)
+}
+
+@Test func defaultRootsAreExistingDevFolders() {
+    let roots = ProjectArtifactScanner.defaultRoots(home: URL(fileURLWithPath: "/nonexistent-\(UUID().uuidString)"))
+    #expect(roots.isEmpty)
+}

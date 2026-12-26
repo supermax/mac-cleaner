@@ -47,3 +47,12 @@ private func target(_ category: CleanupCategory, prefixes: [String]? = nil, chec
     #expect(target(.xcode).relatedBundleIDPrefixes == RunningAppMatcher.prefixes(for: .xcode))
     #expect(RunningAppMatcher.prefixes(for: .xcode).contains("com.apple.dt.Xcode"))
 }
+
+@Test func projectOpenedAfterScanWarns() throws {
+    let root = try Fixture.makeTree(["Game/Assets/a": 1, "Game/ProjectSettings/p": 1, "Game/Library/x": 1])
+    let library = try #require(ProjectArtifactScanner(roots: [root], isOnBootVolume: { _ in true }).scan().first { $0.url.lastPathComponent == "Library" })
+    #expect(RunningAppMatcher.warnings(for: [library], running: []) == [])
+    try FileManager.default.createDirectory(at: root.appending(path: "Game/Temp"), withIntermediateDirectories: true)
+    try Data().write(to: root.appending(path: "Game/Temp/UnityLockfile"))
+    #expect(RunningAppMatcher.warnings(for: [library], running: []).contains("Unity project Game is open"))
+}

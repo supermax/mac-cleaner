@@ -168,7 +168,7 @@ final class StorageMonitor: ObservableObject {
         scheduler.qualityOfService = .utility
         scheduler.schedule { [weak self] completion in
             Task {
-                let result = await ScanService(thresholds: MonitorSettings.load(from: .standard).thresholds).run()
+                let result = await ScanService.standard(settings: MonitorSettings.load(from: .standard)).run()
                 await MainActor.run { self?.lastReclaimableBytes = StorageMonitor.reclaimable(result.items) }
                 completion(.finished)
             }
@@ -186,6 +186,19 @@ final class StorageMonitor: ObservableObject {
             loginItemError = nil
         } catch {
             loginItemError = error.localizedDescription
+        }
+    }
+
+    func addProjectRoot() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add"
+        panel.message = "Choose folders that contain your projects. Only folders on this Mac's internal disk are scanned."
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls where !settings.projectRoots.contains(url.path) {
+            settings.projectRoots.append(url.path)
         }
     }
 

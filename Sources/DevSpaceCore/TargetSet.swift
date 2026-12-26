@@ -35,6 +35,9 @@ public enum TargetSet {
             for check in target.inUseChecks where !existing.inUseChecks.contains(check) {
                 existing.inUseChecks.append(check)
             }
+            if let cutoff = target.selectOnlyIfUnchangedSince {
+                existing.selectOnlyIfUnchangedSince = min(existing.selectOnlyIfUnchangedSince ?? cutoff, cutoff)
+            }
             if existing.safety == .reviewRequired { existing.defaultSelected = false }
             byPath[key] = existing
         }

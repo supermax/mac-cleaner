@@ -33,6 +33,16 @@ public struct ScanService: Sendable {
         self.extraSources = extraSources
     }
 
+    /// The full scan used by the window and the daily background scan: built-in locations plus discovery.
+    public static func standard(settings: MonitorSettings) -> ScanService {
+        let roots = settings.projectRoots.isEmpty
+            ? ProjectArtifactScanner.defaultRoots()
+            : settings.projectRoots.map { URL(fileURLWithPath: $0) }
+        return ScanService(
+            thresholds: settings.thresholds,
+            extraSources: [{ ProjectArtifactScanner(roots: roots).scan() }])
+    }
+
     public func run() async -> ScanResult {
         let targets = TargetSet.merge((baseTargets() + extraSources.flatMap { $0() }).flatMap { $0.expanded() })
             // Final guard: nothing off the internal boot volume is ever offered.
@@ -63,6 +73,9 @@ public struct ScanService: Sendable {
         var target = target
         // A partly unreadable item may be newer or larger than it looks: never tick it for the user.
         if !measurement.isComplete { target.defaultSelected = false }
+        if let cutoff = target.selectOnlyIfUnchangedSince, let changed = measurement.lastModified, changed > cutoff {
+            target.defaultSelected = false
+        }
         return ScannedTarget(target: target, measurement: measurement)
     }
 }

@@ -76,8 +76,8 @@ final class CleanerViewModel: ObservableObject {
         scanGeneration += 1
         let generation = scanGeneration
         isScanning = true
-        status = "Scanning local developer caches…"
-        let service = ScanService()
+        status = "Scanning developer caches and project folders…"
+        let service = ScanService.standard(settings: MonitorSettings.load(from: .standard))
         Task.detached(priority: .userInitiated) {
             let scan = await service.run()
             let results = scan.items

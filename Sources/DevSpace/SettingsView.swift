@@ -43,6 +43,23 @@ struct SettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            Section("Project folders") {
+                if monitor.settings.projectRoots.isEmpty {
+                    Text("Using: " + (ProjectArtifactScanner.defaultRoots().map { $0.path.replacingOccurrences(of: NSHomeDirectory(), with: "~") }.joined(separator: ", ").nonEmpty ?? "none found (~/Git, ~/Projects, ~/Developer, ~/Documents/GitHub)"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(monitor.settings.projectRoots, id: \.self) { path in
+                    HStack {
+                        Text(path.replacingOccurrences(of: NSHomeDirectory(), with: "~")).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button("Remove", systemImage: "minus.circle") { monitor.settings.projectRoots.removeAll { $0 == path } }
+                            .labelStyle(.iconOnly).buttonStyle(.borderless)
+                    }
+                }
+                Button("Add Folder…") { monitor.addProjectRoot() }
+                Text("DevSpace looks for build output (Unity Library, node_modules, .build…) in these folders. Folders on external disks are skipped.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Startup") {
                 Toggle("Launch at login", isOn: $monitor.settings.launchAtLogin)
                     .disabled(!monitor.isBundled)
@@ -53,7 +70,7 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .onAppear { monitor.refreshAuthorization() }
-        .frame(width: 480, height: 600)
+        .frame(width: 500, height: 680)
         .padding(.vertical, 8)
     }
 
@@ -63,4 +80,8 @@ struct SettingsView: View {
             get: { Int(monitor.settings[keyPath: keyPath] / GB) },
             set: { monitor.settings[keyPath: keyPath] = Int64($0) * GB })
     }
+}
+
+private extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
 }
