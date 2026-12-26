@@ -47,6 +47,8 @@ public struct ScanService: Sendable {
                 { ProjectArtifactScanner(roots: roots).scan() },
                 { UnusedAppScanner(runningBundleIDs: runningBundleIDs).scan() },
                 { LargeFileScanner(excluding: roots).scan() },
+                // Dated cloud folders that hold no cloud files at all, offered for review (they are small).
+                { CloudStorageScanner(providers: CloudStorageScanner.discoverProviders().filter(\.hasDatedSuffix)).scan().compactMap(\.possiblyOldTarget) },
             ],
             insights: { includeInsights ? await InsightProvider.collect() : [] })
     }

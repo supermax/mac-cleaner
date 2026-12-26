@@ -15,6 +15,9 @@ DevSpace is a local, native macOS cleanup app for game developers. It discovers 
 - **Unused apps** (not opened for 90 days, over 200 MB, using Spotlight's "last opened" date) and **large old files** (over 1 GB, not opened or changed for 90 days) plus installers left in Downloads. All are **Review required**.
 - **Other things using space**: simulator runtimes and unavailable simulators, with the `xcrun simctl` command you could run yourself. DevSpace never runs these commands.
 - When one item is inside another, its size is counted once, and only the outer item is moved to Trash.
+- **Cloud drives** tab: for Google Drive, iCloud Drive, OneDrive and other drives in `~/Library/CloudStorage`, how much is stored on this Mac, how much can be freed, and how many files are online-only, waiting to upload or of unknown upload state, with the largest folders and files. Click **Check Cloud Drives**; a large drive can take a few minutes. DevSpace reads sync status only and never opens or downloads files.
+  - **Remove Download** keeps the file in the cloud and frees its space on this Mac; it downloads again when you open it. It's offered only for files confirmed uploaded, and for folders where every downloaded file is confirmed uploaded. Each file is re-checked right before its download is removed. This is the only action that doesn't use the Trash.
+  - A Google Drive folder with a date in its name (left from an earlier sign-in) is listed as "possibly old". It's offered under Cleanup, as **Review required**, only when nothing in it has cloud metadata.
 
 Green **Regenerable cache** items are safe to remove after closing their owning apps; the only cost is re-download or rebuild time. Orange **Review required** items can contain important state and are never selected automatically.
 

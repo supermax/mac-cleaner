@@ -1,0 +1,350 @@
+import Foundation
+
+/// A synced cloud folder: each folder in ~/Library/CloudStorage, plus iCloud Drive.
+public struct CloudProvider: Sendable, Equatable {
+    public var name: String
+    public var root: URL
+    /// The folder name ends in " (dd-MM-yyyy HH:mm)", which Google Drive adds when an older sign-in's
+    /// folder is kept. That alone doesn't prove the folder is unused.
+    public var hasDatedSuffix: Bool
+
+    public init(name: String, root: URL, hasDatedSuffix: Bool) {
+        self.name = name
+        self.root = root
+        self.hasDatedSuffix = hasDatedSuffix
+    }
+
+    public var displayName: String {
+        switch name {
+        case "GoogleDrive": "Google Drive"
+        case "OneDrive": "OneDrive"
+        default: name
+        }
+    }
+
+    public static func hasDatedSuffix(_ folderName: String) -> Bool {
+        folderName.range(of: #" \(\d{2}-\d{2}-\d{4} \d{2}:\d{2}\)$"#, options: .regularExpression) != nil
+    }
+}
+
+public struct CloudEnumeration: Sendable {
+    public var files: [URL]
+    /// Folders or files that couldn't be listed.
+    public var errors: [URL]
+    /// False when the walk was cancelled before it finished.
+    public var isComplete: Bool
+
+    public init(files: [URL], errors: [URL], isComplete: Bool = true) {
+        self.files = files
+        self.errors = errors
+        self.isComplete = isComplete
+    }
+}
+
+public typealias CloudEnumerate = @Sendable (URL) -> CloudEnumeration
+
+public struct CloudFolderSummary: Sendable {
+    public var url: URL
+    public var localBytes: Int64
+    /// Files inside that stop "Remove download" for the folder: not confirmed uploaded, unreadable, or not listable.
+    public var blockingCount: Int
+    public var evictableCount: Int
+}
+
+public struct CloudFileEntry: Sendable {
+    public var url: URL
+    public var status: CloudStatusRead
+}
+
+public struct CloudProviderReport: Sendable {
+    public var provider: CloudProvider
+    public var localBytes: Int64 = 0
+    public var localCount = 0
+    public var evictableBytes: Int64 = 0
+    public var onlineOnlyBytes: Int64 = 0
+    public var onlineOnlyCount = 0
+    public var pendingCount = 0
+    public var unknownCount = 0
+    public var notCloudBytes: Int64 = 0
+    public var notCloudCount = 0
+    public var unreadableCount = 0
+    public var folders: [CloudFolderSummary] = []
+    public var largestLocalFiles: [CloudFileEntry] = []
+    /// False when the check was stopped before every file was read.
+    public var isComplete = true
+    /// Any file reported cloud metadata.
+    public var sawCloudMetadata = false
+
+    /// A dated folder: possibly left from an earlier sign-in.
+    public var isPossiblyOld: Bool { provider.hasDatedSuffix }
+
+    /// Offered for Trash only when a dated folder has no cloud metadata at all and everything in it was read.
+    public var possiblyOldTarget: CleanupTarget? {
+        guard isPossiblyOld, isComplete, !sawCloudMetadata, unreadableCount == 0 else { return nil }
+        let service = provider.displayName
+        return CleanupTarget(
+            id: "cloud-old:\(provider.root.path)",
+            title: "Possibly old \(service) folder · \(provider.root.lastPathComponent)",
+            explanation: "Looks like a folder left from an earlier \(service) sign-in, but DevSpace can't confirm \(service) no longer uses it. If it is still connected, moving it to Trash may remove these files from \(service) too. It may also hold files that never uploaded. Open it, and check \(service) › Settings, before moving it to Trash.",
+            relativePath: "",
+            category: .cloud,
+            defaultSelected: false,
+            safety: .reviewRequired,
+            absolutePath: provider.root.path)
+    }
+}
+
+/// Reports how much of each cloud drive is stored on this Mac. Reads metadata only, never file contents.
+public struct CloudStorageScanner: Sendable {
+    public let providers: [CloudProvider]
+    private let status: @Sendable (URL) -> CloudStatusRead
+    private let enumerate: CloudEnumerate
+
+    public init(providers: [CloudProvider],
+                status: @escaping @Sendable (URL) -> CloudStatusRead = CloudStatusReader.status,
+                enumerate: @escaping CloudEnumerate = CloudStorageScanner.defaultEnumerate) {
+        self.providers = providers
+        self.status = status
+        self.enumerate = enumerate
+    }
+
+    public static func discoverProviders(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [CloudProvider] {
+        var providers: [CloudProvider] = []
+        let storage = home.appending(path: "Library/CloudStorage")
+        let children = (try? FileManager.default.contentsOfDirectory(at: storage, includingPropertiesForKeys: [.isDirectoryKey],
+                                                                     options: [.skipsHiddenFiles])) ?? []
+        for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent })
+        where (try? child.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+            let folder = child.lastPathComponent
+            let name = folder.split(separator: "-", maxSplits: 1).first.map(String.init) ?? folder
+            providers.append(CloudProvider(name: name, root: child, hasDatedSuffix: CloudProvider.hasDatedSuffix(folder)))
+        }
+        let iCloud = home.appending(path: "Library/Mobile Documents/com~apple~CloudDocs")
+        if FileManager.default.fileExists(atPath: iCloud.path) {
+            providers.append(CloudProvider(name: "iCloud Drive", root: iCloud, hasDatedSuffix: false))
+        }
+        return providers
+    }
+
+    /// Files providers never sync. Finder writes them everywhere, and they report "not uploaded" forever,
+    /// so they would otherwise block every folder.
+    static let ignoredNames: Set<String> = [".DS_Store", "Icon\r"]
+
+    /// Walks `dir` without following symlinks or opening files. Hidden folders at the top of a drive
+    /// (the provider's own .tmp and .Trash) are skipped. Stops early, marked incomplete, if the task is cancelled.
+    public static let defaultEnumerate: CloudEnumerate = { dir in
+        final class Errors: @unchecked Sendable { var urls: [URL] = [] }
+        let errors = Errors()
+        var files: [URL] = []
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey]
+        guard let walker = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: keys, options: [],
+                                                          errorHandler: { url, _ in errors.urls.append(url); return true }) else {
+            return CloudEnumeration(files: [], errors: [dir])
+        }
+        var complete = true
+        while let url = walker.nextObject() as? URL {
+            if files.count % 500 == 0, Task.isCancelled { complete = false; break }
+            let name = url.lastPathComponent
+            guard let values = try? url.resourceValues(forKeys: Set(keys)) else { errors.urls.append(url); continue }
+            if values.isDirectory == true {
+                if walker.level == 1, name.hasPrefix(".") { walker.skipDescendants() }
+                continue
+            }
+            guard values.isRegularFile == true, values.isSymbolicLink != true, !ignoredNames.contains(name) else { continue }
+            files.append(url)
+        }
+        return CloudEnumeration(files: files, errors: errors.urls, isComplete: complete)
+    }
+
+    public func scan() -> [CloudProviderReport] { providers.map(report) }
+
+    private func report(for provider: CloudProvider) -> CloudProviderReport {
+        var report = CloudProviderReport(provider: provider)
+        let listing = enumerate(provider.root)
+        report.isComplete = listing.isComplete
+        let rootParts = provider.root.standardizedFileURL.pathComponents
+
+        struct FolderTally { var bytes: Int64 = 0; var blocking = 0; var evictable = 0 }
+        var folders: [String: FolderTally] = [:]
+        var folderURLs: [String: URL] = [:]
+        /// The folders one and two levels below the root that contain `url`.
+        func containing(_ url: URL) -> [String] {
+            let parts = url.standardizedFileURL.pathComponents
+            guard parts.count > rootParts.count, Array(parts.prefix(rootParts.count)) == rootParts else { return [] }
+            let relative = Array(parts.dropFirst(rootParts.count))
+            return (1...2).compactMap { depth -> String? in
+                guard relative.count > depth else { return nil }
+                let folder = provider.root.appending(path: relative.prefix(depth).joined(separator: "/"))
+                folderURLs[folder.path] = folder
+                return folder.path
+            }
+        }
+        var entries: [CloudFileEntry] = []
+
+        for file in listing.files {
+            let read = status(file)
+            let inFolders = containing(file)
+            var bytes: Int64 = 0
+            var blocks = false
+            var evictable = false
+            switch read {
+            case .notCloud(let local):
+                bytes = local
+                report.notCloudBytes += local
+                report.notCloudCount += 1
+                report.localCount += 1
+            case .cloud(.onlineOnly(let logical)):
+                report.sawCloudMetadata = true
+                report.onlineOnlyBytes += logical
+                report.onlineOnlyCount += 1
+            case .cloud(.downloaded(let local, let upload)):
+                report.sawCloudMetadata = true
+                bytes = local
+                report.localCount += 1
+                switch upload {
+                case .uploaded: report.evictableBytes += local; evictable = true
+                case .pending: report.pendingCount += 1; blocks = true
+                case .unknown: report.unknownCount += 1; blocks = true
+                }
+            case .unreadable:
+                report.unreadableCount += 1
+                blocks = true
+                var info = stat()
+                if lstat(file.path, &info) == 0 {
+                    bytes = Int64(info.st_blocks) * 512
+                    report.localCount += 1
+                }
+            }
+            report.localBytes += bytes
+            if bytes > 0, read.localBytes != nil { entries.append(CloudFileEntry(url: file, status: read)) }
+            for folder in inFolders {
+                folders[folder, default: FolderTally()].bytes += bytes
+                if blocks { folders[folder, default: FolderTally()].blocking += 1 }
+                if evictable { folders[folder, default: FolderTally()].evictable += 1 }
+            }
+        }
+        for error in listing.errors {
+            report.unreadableCount += 1
+            for folder in containing(error) { folders[folder, default: FolderTally()].blocking += 1 }
+        }
+
+        report.folders = folders
+            .compactMap { path, tally in folderURLs[path].map { CloudFolderSummary(url: $0, localBytes: tally.bytes, blockingCount: tally.blocking, evictableCount: tally.evictable) } }
+            .sorted { $0.localBytes != $1.localBytes ? $0.localBytes > $1.localBytes : $0.url.path < $1.url.path }
+            .prefix(20).map { $0 }
+        report.largestLocalFiles = entries
+            .sorted { ($0.status.localBytes ?? 0) > ($1.status.localBytes ?? 0) }
+            .prefix(50).map { $0 }
+        return report
+    }
+}
+
+public struct CloudEvictionResult: Sendable {
+    public var evicted: [URL] = []
+    public var alreadyOnlineOnly = 0
+    public var notCloud = 0
+    public var skipped: [(URL, reason: String)] = []
+    public var failed: [(URL, any Error)] = []
+}
+
+/// Removes the downloaded copy of cloud files (they stay in the cloud). The only action in DevSpace that
+/// isn't a move to Trash, so it fails closed: see AGENTS.md.
+public enum CloudEvictor {
+    public static func evict(
+        _ urls: [URL],
+        status: (URL) -> CloudStatusRead,
+        enumerate: CloudEnumerate = CloudStorageScanner.defaultEnumerate,
+        evict: (URL) throws -> Void = FileManager.default.evictUbiquitousItem(at:)
+    ) -> CloudEvictionResult {
+        var result = CloudEvictionResult()
+        for url in urls {
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            if values?.isDirectory == true, values?.isSymbolicLink != true {
+                evictFolder(url, status: status, enumerate: enumerate, evict: evict, into: &result)
+            } else {
+                evictFile(url, status: status, evict: evict, into: &result)
+            }
+        }
+        return result
+    }
+
+    private static func evictFile(_ url: URL, status: (URL) -> CloudStatusRead, evict: (URL) throws -> Void,
+                                  into result: inout CloudEvictionResult) {
+        let first = status(url)
+        guard case .cloud(let file) = first, file.isEvictable else {
+            result.skipped.append((url, reason: reason(first)))
+            return
+        }
+        if let stop = recheckAndEvict(url, status: status, evict: evict, into: &result) {
+            result.skipped.append((url, reason: stop))
+        }
+    }
+
+    private static func evictFolder(_ folder: URL, status: (URL) -> CloudStatusRead, enumerate: CloudEnumerate,
+                                    evict: (URL) throws -> Void, into result: inout CloudEvictionResult) {
+        let listing = enumerate(folder)
+        guard listing.isComplete else {
+            result.skipped.append((folder, reason: "The check was stopped before every file was read"))
+            return
+        }
+        let files = listing.files.sorted { $0.path < $1.path }
+        let reads = files.map { ($0, status($0)) }
+        let unreadable = listing.errors.count + reads.filter { if case .unreadable = $0.1 { true } else { false } }.count
+        if unreadable > 0 {
+            result.skipped.append((folder, reason: "\(unreadable) item\(unreadable == 1 ? "" : "s") couldn't be read"))
+            return
+        }
+        let notConfirmed = reads.filter { if case .cloud(.downloaded(_, let upload)) = $0.1 { upload != .uploaded } else { false } }.count
+        if notConfirmed > 0 {
+            result.skipped.append((folder, reason: "\(notConfirmed) file\(notConfirmed == 1 ? "" : "s") not confirmed uploaded"))
+            return
+        }
+        let candidates = reads.filter { if case .cloud(let file) = $0.1 { file.isEvictable } else { false } }.map(\.0)
+        guard !candidates.isEmpty else {
+            result.skipped.append((folder, reason: "Nothing downloaded here"))
+            return
+        }
+        result.alreadyOnlineOnly += reads.filter { if case .cloud(.onlineOnly) = $0.1 { true } else { false } }.count
+        result.notCloud += reads.filter { if case .notCloud = $0.1 { true } else { false } }.count
+        for (index, file) in candidates.enumerated() {
+            if let stop = recheckAndEvict(file, status: status, evict: evict, into: &result) {
+                let left = candidates.count - index
+                result.skipped.append((folder, reason: "Stopped at \(file.lastPathComponent): \(stop). \(left) file\(left == 1 ? "" : "s") left downloaded."))
+                return
+            }
+        }
+    }
+
+    /// Re-reads the status right before evicting. Returns why it stopped, or nil when the file is done.
+    private static func recheckAndEvict(_ url: URL, status: (URL) -> CloudStatusRead, evict: (URL) throws -> Void,
+                                        into result: inout CloudEvictionResult) -> String? {
+        let now = status(url)
+        switch now {
+        case .cloud(.downloaded(_, .uploaded)):
+            do {
+                try evict(url)
+                result.evicted.append(url)
+            } catch {
+                result.failed.append((url, error))
+            }
+            return nil
+        case .cloud(.onlineOnly):
+            // Something else already removed the download; the goal is met.
+            result.alreadyOnlineOnly += 1
+            return nil
+        default:
+            return reason(now)
+        }
+    }
+
+    private static func reason(_ read: CloudStatusRead) -> String {
+        switch read {
+        case .cloud(.downloaded(_, .pending)): "Waiting to upload"
+        case .cloud(.downloaded(_, .unknown)): "Upload state unknown — use Finder › Remove Download"
+        case .cloud(.downloaded(_, .uploaded)): "Ready"
+        case .cloud(.onlineOnly): "Already online-only"
+        case .notCloud: "Not a cloud file"
+        case .unreadable(let why): "Couldn't read its cloud status (\(why))"
+        }
+    }
+}

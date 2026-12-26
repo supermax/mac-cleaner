@@ -2,8 +2,12 @@ import SwiftUI
 import AppKit
 import DevSpaceCore
 
+enum MainTab: String, CaseIterable { case cleanup = "Cleanup", cloud = "Cloud drives" }
+
 struct ContentView: View {
     @ObservedObject var model: CleanerViewModel
+    @StateObject private var cloud = CloudReportModel()
+    @State private var tab = MainTab.cleanup
 
     var body: some View {
         VStack(spacing: 0) {
@@ -12,8 +16,14 @@ struct ContentView: View {
                 storagePressureBanner(pressure)
                 Divider()
             }
+            Picker("View", selection: $tab) {
+                ForEach(MainTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 320).padding(.vertical, 8)
             Divider()
-            if model.isScanning && model.items.isEmpty {
+            if tab == .cloud {
+                CloudReportView(model: cloud)
+            } else if model.isScanning && model.items.isEmpty {
                 Spacer(); ProgressView("Measuring folders…").controlSize(.large); Spacer()
             } else if model.items.isEmpty {
                 ContentUnavailableView("Nothing to clean here", systemImage: "checkmark.circle", description: Text("The developer cache locations DevSpace checks are empty."))
@@ -41,8 +51,10 @@ struct ContentView: View {
                 }
                 .listStyle(.inset(alternatesRowBackgrounds: true))
             }
-            Divider()
-            footer
+            if tab == .cleanup {
+                Divider()
+                footer
+            }
         }
         .alert(confirmationTitle, isPresented: $model.showingConfirmation) {
             Button("Cancel", role: .cancel) {}
