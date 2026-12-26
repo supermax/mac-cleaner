@@ -56,3 +56,23 @@ import Testing
     #expect((m.sharedInodes.values.first ?? 0) >= 1_000_000)
     #expect(m.sharedInodesTruncated == false)
 }
+
+@Test func trashSizeMeasuresFixture() throws {
+    let root = try Fixture.makeTree(["Trash/a.bin": 1_000_000, "Trash/.hidden.bin": 10_000])
+    guard case .bytes(let bytes) = DiskScanner.trashSize(at: root.appending(path: "Trash")) else {
+        Issue.record("expected bytes"); return
+    }
+    #expect(bytes >= 1_010_000)
+}
+
+@Test func trashSizeUnreadableForMissingDir() {
+    #expect(DiskScanner.trashSize(at: URL(fileURLWithPath: "/nonexistent-\(UUID().uuidString)")) == .unreadable)
+}
+
+@Test func trashSizeUnreadableWithoutPermission() throws {
+    let root = try Fixture.makeTree(["Trash/a.bin": 10])
+    let trash = root.appending(path: "Trash")
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: trash.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: trash.path) }
+    #expect(DiskScanner.trashSize(at: trash) == .unreadable)
+}

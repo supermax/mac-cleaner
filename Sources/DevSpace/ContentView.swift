@@ -49,6 +49,7 @@ struct ContentView: View {
             Text("DevSpace only scans the listed locations in your home folder. It never runs with administrator privileges and moves selected folders to the Trash rather than deleting them permanently.")
         }
         .alert("Cleanup result", isPresented: $model.showingCleanupResult) {
+            Button("Open Trash") { model.openTrash() }
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.cleanupResult)
@@ -101,8 +102,14 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold))
                 Text(detail).font(.caption).foregroundStyle(.secondary)
+                if model.trashSize != nil {
+                    Text(model.trashDescription).font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer()
+            if model.trashSize != nil {
+                Button("Open Trash", systemImage: "trash") { model.openTrash() }
+            }
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 10)

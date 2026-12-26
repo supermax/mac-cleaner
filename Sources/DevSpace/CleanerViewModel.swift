@@ -13,6 +13,7 @@ final class CleanerViewModel: ObservableObject {
     @Published var showingCleanupResult = false
     @Published var cleanupResult = ""
     @Published var storagePressure: StoragePressure?
+    @Published var trashSize: TrashSize?
     private var hasCompletedInitialScan = false
 
     init() { scan() }
@@ -45,11 +46,13 @@ final class CleanerViewModel: ObservableObject {
             let scan = await service.run()
             let results = scan.items
             let pressure = scan.pressure
+            let trash = DiskScanner.trashSize()
             await MainActor.run {
                 self.items = results
                 // Read the selection now, at completion, so changes made during the scan are kept.
                 self.selection = SelectionReconciler.reconcile(current: self.selection, results: results, isInitialScan: !self.hasCompletedInitialScan)
                 self.storagePressure = pressure
+                self.trashSize = trash
                 self.hasCompletedInitialScan = true
                 self.isScanning = false
                 self.status = results.isEmpty ? "No known cleanup locations contain files." : "Found \(Self.formatter.string(fromByteCount: self.foundBytes)). Review the selections before cleaning."
@@ -84,6 +87,18 @@ final class CleanerViewModel: ObservableObject {
                 self.scan()
             }
         }
+    }
+
+    var trashDescription: String {
+        switch trashSize {
+        case .bytes(let bytes): "Trash holds \(Self.formatter.string(fromByteCount: bytes)) — space returns only after you empty it."
+        case .unreadable: "Trash size unavailable."
+        case nil: ""
+        }
+    }
+
+    func openTrash() {
+        NSWorkspace.shared.open(FileManager.default.homeDirectoryForCurrentUser.appending(path: ".Trash"))
     }
 
     static let formatter: ByteCountFormatter = {

@@ -31,6 +31,12 @@ public struct DiskMeasurement: Sendable {
     }
 }
 
+public enum TrashSize: Sendable, Equatable {
+    case bytes(Int64)
+    /// The Trash couldn't be read (usually no Full Disk Access) or doesn't exist.
+    case unreadable
+}
+
 public enum DiskScanner {
     private final class ErrorFlag { var failed = false }
 
@@ -93,6 +99,13 @@ public enum DiskScanner {
         }
         return DiskMeasurement(bytes: total, lastModified: newest, isComplete: !flag.failed,
                                sharedInodes: shared, sharedInodesTruncated: truncated)
+    }
+
+    /// The size of the user's Trash. Never throws.
+    public static func trashSize(at url: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".Trash")) -> TrashSize {
+        // Reading the folder's listing first separates "no permission" from "empty".
+        guard (try? FileManager.default.contentsOfDirectory(atPath: url.path)) != nil else { return .unreadable }
+        return .bytes(measure(of: url).bytes)
     }
 
     public static func storagePressure(thresholds: StorageThresholds = StorageThresholds()) -> StoragePressure? {
