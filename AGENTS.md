@@ -16,7 +16,8 @@ DevSpace is a local, native macOS cleanup assistant for game-development machine
 - `Sources/DevSpace/` is the SwiftUI app: `CleanerViewModel.swift` (scan, selection, cleanup), `ContentView.swift` (window UI), `CloudReportView.swift` (Cloud drives tab), `StorageMonitor.swift` + `NotificationService.swift` (background checks and alerts), `MenuBarView.swift`, `SettingsView.swift`.
 - `Tests/DevSpaceCoreTests/` holds Swift Testing tests for the core library (`swift test`).
 - `Resources/` contains the app icon and bundle metadata.
-- `scripts/build-app.sh` creates and signs `dist/DevSpace.app`. `scripts/install-app.sh` installs it; `scripts/test-install.sh` tests the installer.
+- `scripts/build-app.sh` creates and signs `dist/DevSpace.app` (with `Resources/DevSpace.entitlements`). `scripts/install-app.sh` installs it; `scripts/test-install.sh` tests the installer; `scripts/test.sh [--all]` runs the checks; `scripts/package-app.sh` zips the app. The `Makefile` wraps these.
+- `.github/workflows/tests.yml` and `build.yml` run on manual dispatch, pushes to `main` and published releases.
 
 ## Safety rules
 
@@ -33,11 +34,7 @@ DevSpace is a local, native macOS cleanup assistant for game-development machine
 ## Verification
 
 ```bash
-swift build
-swift test
-./scripts/build-app.sh
-codesign --verify --deep --strict --verbose=2 dist/DevSpace.app
-./scripts/test-install.sh
+./scripts/test.sh --all   # swift build, swift test, build-app, codesign verify, plutil lint, test-install
 ```
 
 For local work, install with `./scripts/install-app.sh`, which replaces `/Applications/DevSpace.app` safely and opens it. Behavior that needs an app bundle (notifications, login item) is verified only on that installed copy.

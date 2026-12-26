@@ -193,8 +193,19 @@ final class CleanerViewModel: ObservableObject {
         status = "Copied: \(text)"
     }
 
+    /// Opens the Trash in Finder. macOS protects ~/.Trash, so opening the folder from DevSpace silently does
+    /// nothing; asking Finder to open its Trash works (macOS asks once to let DevSpace control Finder).
     func openTrash() {
-        NSWorkspace.shared.open(FileManager.default.homeDirectoryForCurrentUser.appending(path: ".Trash"))
+        // NSAppleScript belongs on the main thread.
+        var error: NSDictionary?
+        NSAppleScript(source: "tell application \"Finder\"\nactivate\nopen trash\nend tell")?.executeAndReturnError(&error)
+        guard error != nil else { return }
+        // Not allowed to control Finder: hand the folder to Finder directly instead.
+        if let finder = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.finder") {
+            NSWorkspace.shared.open([FileManager.default.homeDirectoryForCurrentUser.appending(path: ".Trash")],
+                                    withApplicationAt: finder, configuration: NSWorkspace.OpenConfiguration())
+        }
+        status = "To open the Trash from DevSpace, allow it to control Finder in System Settings › Privacy & Security › Automation. Or click the Trash in the Dock."
     }
 
     static let formatter: ByteCountFormatter = {

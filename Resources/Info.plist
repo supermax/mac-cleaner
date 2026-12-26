@@ -14,5 +14,6 @@
     <key>NSHighResolutionCapable</key><true/>
     <key>NSHumanReadableCopyright</key><string>Local developer disk cleanup utility</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSAppleEventsUsageDescription</key><string>DevSpace asks Finder to open the Trash.</string>
 </dict>
 </plist>

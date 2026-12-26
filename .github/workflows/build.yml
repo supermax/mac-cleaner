@@ -1,0 +1,51 @@
+name: Build app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and sign DevSpace.app
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: write # only used to attach the zip to a release
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select latest stable Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Build, sign and zip
+        run: ./scripts/package-app.sh "${{ github.event_name == 'release' && github.event.release.tag_name || '' }}"
+
+      - name: Verify bundle
+        run: |
+          codesign --verify --deep --strict --verbose=2 dist/DevSpace.app
+          plutil -lint dist/DevSpace.app/Contents/Info.plist
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DevSpace-${{ github.sha }}
+          path: dist/DevSpace-*.zip
+          if-no-files-found: error
+
+      - name: Attach to release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/DevSpace-*.zip --clobber

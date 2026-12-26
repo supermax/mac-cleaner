@@ -24,7 +24,7 @@ rm -rf "$iconset_dir"
 
 # Sign with the hardened runtime. "-" is ad-hoc; set DEVSPACE_SIGN_IDENTITY to an
 # "Apple Development" identity so notification permission and the login item survive rebuilds.
-codesign --force --options runtime --sign "${DEVSPACE_SIGN_IDENTITY:--}" "$app_dir"
+codesign --force --options runtime --entitlements "$project_dir/Resources/DevSpace.entitlements" --sign "${DEVSPACE_SIGN_IDENTITY:--}" "$app_dir"
 codesign --verify --deep --strict "$app_dir" || { echo "Signature verification failed for $app_dir" >&2; exit 1; }
 
 echo "Built $app_dir"

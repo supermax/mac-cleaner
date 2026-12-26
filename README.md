@@ -64,13 +64,22 @@ DEVSPACE_SIGN_IDENTITY="Apple Development: Your Name (TEAMID)" ./scripts/build-a
 
 Requirements: macOS 14+ and Xcode/Swift 6.
 
-```bash
-swift build
-swift test
-./scripts/build-app.sh
-./scripts/test-install.sh   # installer tests in a temporary folder
-./scripts/install-app.sh
-```
+| Task | Script | Make |
+| --- | --- | --- |
+| Build and sign `dist/DevSpace.app` | `./scripts/build-app.sh` | `make build` |
+| Install to /Applications and open it | `./scripts/install-app.sh` (after building) | `make install` |
+| Unit tests | `./scripts/test.sh` | `make test` |
+| Everything CI checks: unit tests, app build, signature, installer tests | `./scripts/test.sh --all` | `make test-all` |
+| Zip the app as `dist/DevSpace-<version>.zip` | `./scripts/package-app.sh [version]` | `make package` |
+
+Set `DEVSPACE_SIGN_IDENTITY` to an "Apple Development" identity to sign with it instead of ad-hoc.
+
+### GitHub Actions
+
+Two workflows run on a manual start (**Run workflow** in the Actions tab), on every push to `main` (including merged pull requests), and when a release is published:
+
+- **Tests** (`.github/workflows/tests.yml`): unit tests and installer tests.
+- **Build app** (`.github/workflows/build.yml`): builds and signs the app (ad-hoc), verifies it, and uploads the zip as a build artifact. For a release, the zip (named after the release tag) is also attached to the release.
 
 See [AGENTS.md](AGENTS.md) for the project architecture and the safety rules contributors and coding agents must follow.
 
