@@ -48,7 +48,8 @@ public enum RunningAppMatcher {
         case .aiAgents: ["com.openai.codex", "com.openai.chat", "com.anthropic.claudefordesktop", "com.stablyai.orca", "com.todesktop.230313mzl4w4u92"]
         case .containers: ["com.docker.docker"]
         case .virtualMachines: ["com.parallels.", "org.virtualbox.", "com.vmware.fusion"]
-        case .packages, .languages, .downloads: []
+        // Discovered targets (projects, apps, large files, cloud) set their own prefixes.
+        case .packages, .languages, .downloads, .projects, .apps, .largeFiles, .cloud: []
         }
     }
 

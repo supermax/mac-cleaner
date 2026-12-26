@@ -22,6 +22,7 @@ struct ContentView: View {
                     ForEach(model.items) { item in
                         CleanupRow(
                             item: item,
+                            includedIn: model.includingItem(for: item),
                             isSelected: Binding(
                                 get: { model.selection.contains(item.id) },
                                 set: { selected in
@@ -30,6 +31,7 @@ struct ContentView: View {
                                 }
                             ),
                             onReveal: { model.reveal(item) },
+                            onRevealAncestor: { ancestor in model.reveal(ancestor) },
                             onCopyPath: { model.copyPath(item) }
                         )
                     }
@@ -41,7 +43,7 @@ struct ContentView: View {
         }
         .alert(confirmationTitle, isPresented: $model.showingConfirmation) {
             Button("Cancel", role: .cancel) {}
-            Button(model.openRelevantApps.isEmpty ? "Move to Trash" : "Move Anyway", role: .destructive) { model.clean() }
+            Button(model.confirmation.needsMoveAnyway ? "Move Anyway" : "Move to Trash", role: .destructive) { model.clean() }
         } message: {
             Text(confirmationMessage)
         }
@@ -84,7 +86,7 @@ struct ContentView: View {
                 if !model.isScanning { Text("Selected: \(CleanerViewModel.formatter.string(fromByteCount: model.selectedBytes))").font(.caption).foregroundStyle(.secondary) }
             }
             Spacer()
-            Button("Move Selected to Trash", systemImage: "trash") { model.showingConfirmation = true }
+            Button("Move Selected to Trash", systemImage: "trash") { model.prepareConfirmation() }
                 .buttonStyle(.borderedProminent)
                 .disabled(model.selection.isEmpty || model.isScanning)
         }
@@ -119,23 +121,35 @@ struct ContentView: View {
     }
 
     private var confirmationMessage: String {
+        let c = model.confirmation
         let size = CleanerViewModel.formatter.string(fromByteCount: model.selectedBytes)
-        let openApps = model.openRelevantApps
-        if openApps.isEmpty {
-            return "\(size) will be moved to the Trash. This is reversible until you empty the Trash. Quit Xcode, Unity, Android Studio, Docker Desktop, browsers, and IDEs before cleaning any of their caches."
+        var parts = ["\(size) will be moved to the Trash. This is reversible until you empty the Trash."]
+        if c.reviewRequiredCount > 0 {
+            parts.append("This includes \(c.reviewRequiredCount) review-required item\(c.reviewRequiredCount == 1 ? "" : "s").")
         }
-        return "\(size) will be moved to the Trash. This is reversible until you empty the Trash. Quit these open related apps first: \(openApps.joined(separator: ", "))."
+        if !c.warnings.isEmpty {
+            parts.append("Quit these first: \(c.warnings.joined(separator: ", ")).")
+        }
+        for title in c.uncheckedTitles {
+            parts.append("Couldn't fully check \(title) for open projects. Quit Unity before continuing.")
+        }
+        if c.warnings.isEmpty && c.uncheckedTitles.isEmpty {
+            parts.append("Quit Xcode, Unity, Android Studio, Docker Desktop, browsers, and IDEs before cleaning any of their caches.")
+        }
+        return parts.joined(separator: " ")
     }
 
     private var confirmationTitle: String {
-        model.openRelevantApps.isEmpty ? "Move selected files to Trash?" : "Quit running apps before cleanup"
+        model.confirmation.needsMoveAnyway ? "Quit running apps before cleanup" : "Move selected files to Trash?"
     }
 }
 
 private struct CleanupRow: View {
     let item: ScannedTarget
+    let includedIn: ScannedTarget?
     @Binding var isSelected: Bool
     let onReveal: () -> Void
+    let onRevealAncestor: (ScannedTarget) -> Void
     let onCopyPath: () -> Void
     var body: some View {
         HStack(spacing: 14) {
@@ -144,6 +158,13 @@ private struct CleanupRow: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 16)
                     .help("Shown for its size only. Review it in Finder.")
+            } else if let includedIn {
+                // Moved together with the selected folder that contains it.
+                Toggle("", isOn: .constant(true))
+                    .toggleStyle(.checkbox)
+                    .labelsHidden()
+                    .disabled(true)
+                    .help("Included in \(includedIn.target.title)")
             } else {
                 Toggle("", isOn: $isSelected)
                     .toggleStyle(.checkbox)
@@ -166,6 +187,12 @@ private struct CleanupRow: View {
                     Text("Last changed \(lastModified.formatted(.relative(presentation: .named)))")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
+                }
+                if let includedIn {
+                    Button("Included in \(includedIn.target.title)") { onRevealAncestor(includedIn) }
+                        .buttonStyle(.link)
+                        .font(.caption2)
+                        .help("Reveal \(includedIn.target.title) in Finder")
                 }
                 if !item.isComplete {
                     Label("Couldn't read everything inside. Size and date may be off. DevSpace may need access in System Settings › Privacy & Security.", systemImage: "exclamationmark.triangle")
@@ -209,6 +236,10 @@ private struct CleanupRow: View {
         case .virtualMachines: .red
         case .browsers: .cyan
         case .downloads: .indigo
+        case .projects: .brown
+        case .apps: .gray
+        case .largeFiles: .purple
+        case .cloud: .blue
         }
     }
 }

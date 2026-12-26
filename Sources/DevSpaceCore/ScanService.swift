@@ -34,8 +34,7 @@ public struct ScanService: Sendable {
     }
 
     public func run() async -> ScanResult {
-        let targets = (baseTargets() + extraSources.flatMap { $0() })
-            .flatMap { $0.expanded() }
+        let targets = TargetSet.merge((baseTargets() + extraSources.flatMap { $0() }).flatMap { $0.expanded() })
             // Final guard: nothing off the internal boot volume is ever offered.
             .filter { isOnBootVolume($0.url) }
         let measured = await withTaskGroup(of: ScannedTarget?.self) { group in

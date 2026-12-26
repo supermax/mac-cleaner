@@ -22,19 +22,49 @@ final class CleanerViewModel: ObservableObject {
 
     /// Items that can be ticked and moved to Trash. Report-only items (Downloads) are shown but never moved.
     var selectableItems: [ScannedTarget] { items.filter { !$0.target.isReportOnly } }
-    var selectedBytes: Int64 { selectedItems.reduce(0) { $0 + $1.bytes } }
-    var foundBytes: Int64 { selectableItems.reduce(0) { $0 + $1.bytes } }
+    var selectedBytes: Int64 { TargetSet.totalBytes(TargetSet.effective(selectedItems)) }
+    var foundBytes: Int64 { TargetSet.totalBytes(selectableItems) }
+    var foundIsApproximate: Bool { TargetSet.totalIsApproximate(selectableItems) }
     var selectedItems: [ScannedTarget] { selectableItems.filter { selection.contains($0.id) } }
     var allItemsSelected: Bool { !selectableItems.isEmpty && selection.count == selectableItems.count }
 
-    /// Running related apps and open projects for the current selection, evaluated when asked
-    /// (the confirmation dialog asks each time it opens), not when the scan ran.
-    var openRelevantApps: [String] {
+    /// The selected item that already includes `item`, if any (its row shows "Included in …").
+    func includingItem(for item: ScannedTarget) -> ScannedTarget? {
+        TargetSet.selectedAncestor(of: item, selected: selectedItems)
+    }
+
+    /// What the confirmation dialog says. Evaluated when the user asks to move items,
+    /// not when the scan ran, so an app or Unity project opened since then is named.
+    struct Confirmation {
+        var warnings: [String] = []
+        var uncheckedTitles: [String] = []
+        var reviewRequiredCount = 0
+        var needsMoveAnyway: Bool { !warnings.isEmpty || !uncheckedTitles.isEmpty }
+    }
+    @Published var confirmation = Confirmation()
+
+    func prepareConfirmation() {
+        let covered = TargetSet.covered(selected: selectedItems, all: items)
+        let effective = TargetSet.effective(selectedItems)
         let running = NSWorkspace.shared.runningApplications.compactMap { app -> RunningApp? in
             guard let bundleID = app.bundleIdentifier else { return nil }
             return RunningApp(bundleID: bundleID, name: app.localizedName)
         }
-        return RunningAppMatcher.warnings(for: selectedItems.map(\.target), running: running)
+        let targets = covered.map(\.target)
+        let directories = effective.filter { (try? $0.target.url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }
+        Task.detached(priority: .userInitiated) {
+            let appWarnings = RunningAppMatcher.warnings(for: targets, running: running)
+            let probe = InUseProbe.openUnityProjects(under: directories.map(\.target.url))
+            let unchecked = directories.filter { item in probe.incomplete.contains { $0.path == item.target.url.path } }.map(\.target.title)
+            let result = Confirmation(
+                warnings: Array(Set(appWarnings + probe.openProjects)).sorted(),
+                uncheckedTitles: unchecked,
+                reviewRequiredCount: covered.filter { $0.target.safety == .reviewRequired }.count)
+            await MainActor.run {
+                self.confirmation = result
+                self.showingConfirmation = true
+            }
+        }
     }
 
     func toggleAll() {
@@ -62,15 +92,16 @@ final class CleanerViewModel: ObservableObject {
                 self.trashSize = trash
                 self.hasCompletedInitialScan = true
                 self.isScanning = false
-                self.status = results.isEmpty ? "No known cleanup locations contain files." : "Found \(Self.formatter.string(fromByteCount: self.foundBytes)). Review the selections before cleaning."
+                self.status = results.isEmpty ? "No known cleanup locations contain files." : "Found \(self.foundIsApproximate ? "about " : "")\(Self.formatter.string(fromByteCount: self.foundBytes)). Review the selections before cleaning."
             }
         }
     }
 
     func clean() {
-        let selected = selectedItems
+        // Only outermost items are moved; anything inside them goes along.
+        let selected = TargetSet.effective(selectedItems)
         let urls = selected.map { $0.target.url }
-        let selectedBytes = selected.reduce(0) { $0 + $1.bytes }
+        let selectedBytes = TargetSet.totalBytes(selected)
         guard !urls.isEmpty else { return }
         NSWorkspace.shared.recycle(urls) { recycledURLs, error in
             DispatchQueue.main.async {

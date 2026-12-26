@@ -13,6 +13,10 @@ public enum CleanupCategory: String, CaseIterable, Hashable, Identifiable, Senda
     case virtualMachines = "Virtual machines"
     case browsers = "Browsers"
     case downloads = "Downloads"
+    case projects = "Project build output"
+    case apps = "Unused apps"
+    case largeFiles = "Large files"
+    case cloud = "Cloud drives"
 
     public var id: String { rawValue }
     public var icon: String {
@@ -29,6 +33,10 @@ public enum CleanupCategory: String, CaseIterable, Hashable, Identifiable, Senda
         case .virtualMachines: "macbook.and.iphone"
         case .browsers: "globe"
         case .downloads: "arrow.down.circle.fill"
+        case .projects: "folder.badge.gearshape"
+        case .apps: "app.dashed"
+        case .largeFiles: "doc.fill"
+        case .cloud: "icloud"
         }
     }
     public var tint: String {
@@ -45,6 +53,10 @@ public enum CleanupCategory: String, CaseIterable, Hashable, Identifiable, Senda
         case .virtualMachines: "red"
         case .browsers: "cyan"
         case .downloads: "indigo"
+        case .projects: "brown"
+        case .apps: "gray"
+        case .largeFiles: "purple"
+        case .cloud: "blue"
         }
     }
 }

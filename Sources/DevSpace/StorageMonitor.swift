@@ -101,7 +101,7 @@ final class StorageMonitor: ObservableObject {
     }
 
     static func reclaimable(_ items: [ScannedTarget]) -> Int64 {
-        items.filter { $0.target.safety == .regenerable && !$0.target.isReportOnly }.reduce(0) { $0 + $1.bytes }
+        TargetSet.totalBytes(items.filter { $0.target.safety == .regenerable && !$0.target.isReportOnly })
     }
 
     /// Asks once, outside any check. When the user allows it, check again so an owed alert goes out.
