@@ -57,7 +57,7 @@ public enum CloudStatusReader {
         if info.st_mode & S_IFMT == S_IFDIR {
             let measurement = DiskScanner.measure(of: url)
             guard measurement.isComplete else { return .unreadable(reason: "Couldn't read everything inside this package") }
-            let listing = CloudStorageScanner.enumerate(url, skipsTopLevelHidden: false)
+            let listing = CloudStorageScanner.enumerate(url, skipsTopLevelHidden: false, collapsesPackages: false)
             guard listing.isComplete, listing.errors.isEmpty else { return .unreadable(reason: "Couldn't list everything inside this package") }
             children = listing.files.map { status(of: $0) }
             packageBytes = measurement.bytes
@@ -85,8 +85,14 @@ public enum CloudStatusReader {
         }
         guard let packageBytes else { return own }
         // Only iCloud Drive is known to track a package as one item with stateless files inside.
-        let isICloud = url.path.contains("/Library/Mobile Documents/")
-        return combinePackage(own: own, children: children, packageBytes: packageBytes, toleratesStatelessChildren: isICloud)
+        return combinePackage(own: own, children: children, packageBytes: packageBytes, toleratesStatelessChildren: isInICloudDrive(url))
+    }
+
+    /// True only for items under this user's ~/Library/Mobile Documents, compared by resolved path components.
+    public static func isInICloudDrive(_ url: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
+        let base = TargetSet.canonicalComponents(home.appending(path: "Library/Mobile Documents").path)
+        let mine = TargetSet.canonicalComponents(url.path)
+        return mine.count > base.count && Array(mine.prefix(base.count)) == base
     }
 
     /// A package's status from its own status and every file inside it. Fails closed: anything inside that is
@@ -109,7 +115,7 @@ public enum CloudStatusReader {
         case .notCloud:
             return anyCloudChild ? unknown : own
         case .cloud(.onlineOnly):
-            return own
+            return anyLocalChild ? unknown : own
         case .cloud(.downloaded(_, .uploaded)):
             if anyLocalChild { return unknown }
             let allChildrenConfirmed = children.allSatisfy {

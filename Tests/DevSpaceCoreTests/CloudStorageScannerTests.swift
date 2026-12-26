@@ -38,7 +38,7 @@ private func report(_ root: URL, _ map: [String: CloudStatusRead], enumerate: Cl
     return try #require(scanner.scan().first)
 }
 
-private func evict(_ urls: [URL], status: (URL) -> CloudStatusRead, enumerate: CloudEnumerate = CloudStorageScanner.defaultEnumerate) -> (CloudEvictionResult, [String]) {
+private func evict(_ urls: [URL], status: (URL) -> CloudStatusRead, enumerate: CloudEnumerate = CloudStorageScanner.fullEnumerate) -> (CloudEvictionResult, [String]) {
     var called: [String] = []
     let result = CloudEvictor.evict(urls, status: status, enumerate: enumerate, evict: { called.append($0.lastPathComponent) })
     return (result, called)
@@ -362,4 +362,38 @@ private func evict(_ urls: [URL], status: (URL) -> CloudStatusRead, enumerate: C
     // Pending or unreadable inside always wins.
     #expect(combine(.cloud(up), [.cloud(.downloaded(localBytes: 1, upload: .pending))], iCloud: true) == .cloud(.downloaded(localBytes: 9, upload: .pending)))
     if case .unreadable = combine(.cloud(up), [.unreadable(reason: "x")], iCloud: true) {} else { Issue.record("expected unreadable") }
+}
+
+@Test func packageContentsListLeafFilesOfNestedPackages() throws {
+    let root = try Fixture.makeTree(["Outer.app/Contents/Inner.app/Contents/x.bin": 1, "Outer.app/Contents/y.bin": 1])
+    let files = CloudStorageScanner.enumerate(root.appending(path: "Outer.app"), skipsTopLevelHidden: false, collapsesPackages: false)
+    #expect(Set(files.files.map(\.lastPathComponent)) == ["x.bin", "y.bin"])
+}
+
+@Test func iCloudPathIsAnchoredToHome() {
+    let home = URL(fileURLWithPath: "/Users/me")
+    #expect(CloudStatusReader.isInICloudDrive(URL(fileURLWithPath: "/Users/me/Library/Mobile Documents/com~apple~CloudDocs/A.app"), home: home))
+    #expect(!CloudStatusReader.isInICloudDrive(URL(fileURLWithPath: "/Users/me/Library/CloudStorage/GoogleDrive-x/My Drive/Library/Mobile Documents/A.app"), home: home))
+}
+
+@Test func onlineOnlyPackageWithLocalFileIsUnknown() {
+    let r = CloudStatusReader.combinePackage(own: .cloud(.onlineOnly(logicalBytes: 5)), children: [.notCloud(localBytes: 1)],
+                                             packageBytes: 9, toleratesStatelessChildren: true)
+    #expect(r == .cloud(.downloaded(localBytes: 9, upload: .unknown)))
+}
+
+// Google Drive keeps real shared content in hidden folders such as .shortcut-targets-by-id.
+@Test func datedFolderWithHiddenContentGetsNoTrashTarget() throws {
+    let name = "GoogleDrive-me (01-03-2026 09:08)"
+    let root = try Fixture.makeTree(["\(name)/a": 1, "\(name)/.shortcut-targets-by-id/s/f": 1])
+    let local = CloudStatusRead.notCloud(localBytes: 1)
+    let r = try report(root.appending(path: name), ["a": local, "f": local])
+    #expect(r.possiblyOldTarget == nil)
+}
+
+@Test func evictorChecksHiddenFoldersToo() throws {
+    let root = try Fixture.makeTree(["F/a": 1, "F/.git/p": 1])
+    let (result, called) = evict([root.appending(path: "F")], status: statuses(["a": uploaded, "p": pending]))
+    #expect(called.isEmpty)
+    #expect(result.skipped.count == 1)
 }

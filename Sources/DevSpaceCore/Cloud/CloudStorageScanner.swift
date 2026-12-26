@@ -74,15 +74,18 @@ public struct CloudProviderReport: Sendable {
     public var isComplete = true
     /// Any file reported cloud metadata.
     public var sawCloudMetadata = false
+    /// The drive's top level has a non-empty hidden folder. Those are left out of the totals, but Google Drive
+    /// keeps real shared content in some (.shortcut-targets-by-id), so such a folder is never offered for Trash.
+    public var hasHiddenContent = false
 
     /// A dated folder: possibly left from an earlier sign-in.
     public var isPossiblyOld: Bool { provider.hasDatedSuffix }
 
     /// Offered for Trash only when a dated folder has no cloud metadata at all and everything in it was read.
     public var possiblyOldTarget: CleanupTarget? {
-        guard isPossiblyOld, isComplete, !sawCloudMetadata, unreadableCount == 0 else { return nil }
+        guard isPossiblyOld, isComplete, !sawCloudMetadata, !hasHiddenContent, unreadableCount == 0 else { return nil }
         let service = provider.displayName
-        return CleanupTarget(
+        var target = CleanupTarget(
             id: "cloud-old:\(provider.root.path)",
             title: "Possibly old \(service) folder · \(provider.root.lastPathComponent)",
             explanation: "Looks like a folder left from an earlier \(service) sign-in, but DevSpace can't confirm \(service) no longer uses it. If it is still connected, moving it to Trash may remove these files from \(service) too. It may also hold files that never uploaded. Open it, and check \(service) › Settings, before moving it to Trash.",
@@ -91,6 +94,9 @@ public struct CloudProviderReport: Sendable {
             defaultSelected: false,
             safety: .reviewRequired,
             absolutePath: provider.root.path)
+        // Name a running Google Drive in the confirmation.
+        if provider.name == "GoogleDrive" { target.relatedBundleIDPrefixes.append("com.google.drivefs") }
+        return target
     }
 }
 
@@ -133,9 +139,12 @@ public struct CloudStorageScanner: Sendable {
     /// Walks `dir` without following symlinks or opening files. A package is listed as one item. Hidden folders at the top of a drive
     /// (the provider's own .tmp and .Trash) are skipped. Stops early, marked incomplete, if the task is cancelled.
     public static let defaultEnumerate: CloudEnumerate = { dir in enumerate(dir, skipsTopLevelHidden: true) }
+    /// Lists hidden folders too. Used before removing downloads, so a folder is refused as a whole.
+    public static let fullEnumerate: CloudEnumerate = { dir in enumerate(dir, skipsTopLevelHidden: false) }
 
     /// `skipsTopLevelHidden` is for a drive's root only; a package's contents are always read in full.
-    public static func enumerate(_ dir: URL, skipsTopLevelHidden: Bool) -> CloudEnumeration {
+    /// `collapsesPackages` lists a package as one item; false lists every file inside nested packages too.
+    public static func enumerate(_ dir: URL, skipsTopLevelHidden: Bool, collapsesPackages: Bool = true) -> CloudEnumeration {
         final class Errors: @unchecked Sendable { var urls: [URL] = [] }
         let errors = Errors()
         var files: [URL] = []
@@ -152,7 +161,7 @@ public struct CloudStorageScanner: Sendable {
             if values.isDirectory == true {
                 if skipsTopLevelHidden, walker.level == 1, name.hasPrefix(".") { walker.skipDescendants(); continue }
                 // A package syncs as one item, and the files inside it carry no upload state of their own.
-                if values.isPackage == true, values.isSymbolicLink != true {
+                if collapsesPackages, values.isPackage == true, values.isSymbolicLink != true {
                     walker.skipDescendants()
                     files.append(url)
                 }
@@ -170,6 +179,13 @@ public struct CloudStorageScanner: Sendable {
         var report = CloudProviderReport(provider: provider)
         let listing = enumerate(provider.root)
         report.isComplete = listing.isComplete
+        let manager = FileManager.default
+        let topLevel = (try? manager.contentsOfDirectory(at: provider.root, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+        report.hasHiddenContent = topLevel.contains { url in
+            url.lastPathComponent.hasPrefix(".")
+                && (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+                && !((try? manager.contentsOfDirectory(atPath: url.path)) ?? ["unlistable"]).isEmpty
+        }
         let rootParts = provider.root.standardizedFileURL.pathComponents
 
         struct FolderTally { var bytes: Int64 = 0; var blocking = 0; var evictable = 0 }
@@ -189,7 +205,9 @@ public struct CloudStorageScanner: Sendable {
         }
         var entries: [CloudFileEntry] = []
 
-        for file in listing.files {
+        for (index, file) in listing.files.enumerated() {
+            // Stop promptly when asked; the report is then marked partial.
+            if index % 200 == 0, Task.isCancelled { report.isComplete = false; break }
             let read = status(file)
             let inFolders = containing(file)
             var bytes: Int64 = 0
@@ -261,7 +279,7 @@ public enum CloudEvictor {
     public static func evict(
         _ urls: [URL],
         status: (URL) -> CloudStatusRead,
-        enumerate: CloudEnumerate = CloudStorageScanner.defaultEnumerate,
+        enumerate: CloudEnumerate = CloudStorageScanner.fullEnumerate,
         evict: (URL) throws -> Void = FileManager.default.evictUbiquitousItem(at:)
     ) -> CloudEvictionResult {
         var result = CloudEvictionResult()

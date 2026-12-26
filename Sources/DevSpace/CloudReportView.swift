@@ -8,20 +8,27 @@ import DevSpaceCore
 final class CloudReportModel: ObservableObject {
     @Published var reports: [CloudProviderReport] = []
     @Published var isChecking = false
+    @Published var isRemoving = false
+    /// No action may start while a check or a removal is running.
+    var isBusy: Bool { isChecking || isRemoving }
     @Published var hasChecked = false
     @Published var message: String?
     @Published var pendingRemoval: [URL] = []
     @Published var showingRemoveConfirmation = false
     private var checkTask: Task<Void, Never>?
+    private var checkGeneration = 0
 
     /// Reading every file's status can take minutes on a large drive, so this runs only when asked.
     func check() {
-        guard !isChecking else { return }
+        guard !isBusy else { return }
         isChecking = true
         message = nil
+        checkGeneration += 1
+        let generation = checkGeneration
         checkTask = Task.detached(priority: .userInitiated) {
             let reports = CloudStorageScanner(providers: CloudStorageScanner.discoverProviders()).scan()
             await MainActor.run {
+                guard generation == self.checkGeneration else { return }
                 self.reports = reports
                 self.isChecking = false
                 self.hasChecked = true
@@ -33,6 +40,7 @@ final class CloudReportModel: ObservableObject {
     func stop() { checkTask?.cancel() }
 
     func requestRemoval(_ urls: [URL]) {
+        guard !isBusy else { return }
         pendingRemoval = urls
         showingRemoveConfirmation = true
     }
@@ -40,8 +48,8 @@ final class CloudReportModel: ObservableObject {
     func removeDownloads() {
         let urls = pendingRemoval
         pendingRemoval = []
-        guard !urls.isEmpty else { return }
-        isChecking = true
+        guard !urls.isEmpty, !isBusy else { return }
+        isRemoving = true
         Task.detached(priority: .userInitiated) {
             let result = CloudEvictor.evict(urls, status: CloudStatusReader.status)
             var parts = ["Removed the download of \(result.evicted.count) file\(result.evicted.count == 1 ? "" : "s")."]
@@ -50,7 +58,7 @@ final class CloudReportModel: ObservableObject {
             for (url, error) in result.failed { parts.append("Couldn't remove \(url.lastPathComponent): \(error.localizedDescription)") }
             let summary = parts.joined(separator: " ")
             await MainActor.run {
-                self.isChecking = false
+                self.isRemoving = false
                 self.check()
                 self.message = summary
             }
@@ -81,7 +89,10 @@ struct CloudReportView: View {
                 Text("Files from Google Drive, iCloud Drive and other cloud drives that are stored on this Mac. Removing a download keeps the file in the cloud; it downloads again when you open it.")
                     .font(.callout).foregroundStyle(.secondary)
                 Spacer()
-                if model.isChecking {
+                if model.isRemoving {
+                    ProgressView().controlSize(.small)
+                    Text("Removing downloads…").font(.caption).foregroundStyle(.secondary)
+                } else if model.isChecking {
                     ProgressView().controlSize(.small)
                     Button("Stop") { model.stop() }
                 } else {
@@ -192,11 +203,11 @@ private struct ProviderCard: View {
             Spacer()
             Text(size(folder.localBytes)).monospacedDigit().foregroundStyle(.secondary)
             if folder.blockingCount > 0 {
-                Text("\(folder.blockingCount.formatted()) not confirmed uploaded — use Finder › Remove Download")
+                Text("\(folder.blockingCount.formatted()) not confirmed uploaded")
                     .font(.caption).foregroundStyle(.orange).lineLimit(1)
-                    .help("Some files here are waiting to upload, have an unknown upload state, or couldn't be read.")
-            } else if folder.evictableCount > 0 {
-                Button("Remove Download") { model.requestRemoval([folder.url]) }.controlSize(.small)
+                    .help("Some files here are waiting to upload, have an unknown upload state, or couldn't be read. For files with an unknown state, Finder › Remove Download may still work.")
+            } else if folder.evictableCount > 0, report.isComplete {
+                Button("Remove Download") { model.requestRemoval([folder.url]) }.controlSize(.small).disabled(model.isBusy)
             }
             RevealButton(url: folder.url, model: model)
         }
@@ -205,13 +216,14 @@ private struct ProviderCard: View {
 
     private func fileRow(_ file: CloudFileEntry) -> some View {
         HStack {
-            Image(systemName: "doc").foregroundStyle(.secondary)
+            Image(systemName: file.url.hasDirectoryPath || (try? file.url.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true ? "shippingbox" : "doc")
+                .foregroundStyle(.secondary)
             Text(relativeName(file.url)).lineLimit(1).truncationMode(.middle)
             Spacer()
             Text(size(file.status.localBytes ?? 0)).monospacedDigit().foregroundStyle(.secondary)
             switch file.status {
             case .cloud(.downloaded(_, .uploaded)):
-                Button("Remove Download") { model.requestRemoval([file.url]) }.controlSize(.small)
+                Button("Remove Download") { model.requestRemoval([file.url]) }.controlSize(.small).disabled(model.isBusy)
             case .cloud(.downloaded(_, .pending)):
                 Text("Waiting to upload").font(.caption).foregroundStyle(.orange)
             case .cloud(.downloaded(_, .unknown)):
