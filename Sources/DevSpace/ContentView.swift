@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import DevSpaceCore
 
 @MainActor
 final class CleanerViewModel: ObservableObject {

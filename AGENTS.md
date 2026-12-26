@@ -6,9 +6,12 @@ DevSpace is a local, native macOS cleanup assistant for game-development machine
 
 ## Architecture
 
-- `Sources/DevSpace/CleanupModels.swift` defines cleanup targets and their safety classification.
-- `Sources/DevSpace/DiskScanner.swift` measures on-disk allocated size.
-- `Sources/DevSpace/ContentView.swift` owns scanning, selection, running-app warnings, and cleanup UI.
+- `Sources/DevSpaceCore/` is a testable library with no UI code:
+  - `CleanupModels.swift` defines cleanup targets and their safety classification.
+  - `DiskScanner.swift` measures on-disk allocated size.
+  - `StoragePressure.swift` holds the free-space thresholds and levels.
+- `Sources/DevSpace/` is the SwiftUI app. `ContentView.swift` owns scanning, selection, running-app warnings, and cleanup UI.
+- `Tests/DevSpaceCoreTests/` holds Swift Testing tests for the core library (`swift test`).
 - `Resources/` contains the app icon and bundle metadata.
 - `scripts/build-app.sh` creates `dist/DevSpace.app`.
 
@@ -25,6 +28,7 @@ DevSpace is a local, native macOS cleanup assistant for game-development machine
 
 ```bash
 swift build
+swift test
 ./scripts/build-app.sh
 codesign --verify --deep --strict --verbose=2 dist/DevSpace.app
 ```

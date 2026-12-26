@@ -1,6 +1,6 @@
 import Foundation
 
-enum CleanupCategory: String, CaseIterable, Hashable, Identifiable, Sendable {
+public enum CleanupCategory: String, CaseIterable, Hashable, Identifiable, Sendable {
     case xcode = "Xcode"
     case simulators = "Simulators"
     case unity = "Unity"
@@ -14,8 +14,8 @@ enum CleanupCategory: String, CaseIterable, Hashable, Identifiable, Sendable {
     case browsers = "Browsers"
     case downloads = "Downloads"
 
-    var id: String { rawValue }
-    var icon: String {
+    public var id: String { rawValue }
+    public var icon: String {
         switch self {
         case .xcode: "hammer.fill"
         case .simulators: "iphone"
@@ -31,7 +31,7 @@ enum CleanupCategory: String, CaseIterable, Hashable, Identifiable, Sendable {
         case .downloads: "arrow.down.circle.fill"
         }
     }
-    var tint: String {
+    public var tint: String {
         switch self {
         case .xcode: "blue"
         case .simulators: "purple"
@@ -49,11 +49,11 @@ enum CleanupCategory: String, CaseIterable, Hashable, Identifiable, Sendable {
     }
 }
 
-enum CleanupSafety: Equatable, Sendable {
+public enum CleanupSafety: Equatable, Sendable {
     case regenerable
     case reviewRequired
 
-    var label: String {
+    public var label: String {
         switch self {
         case .regenerable: "Regenerable cache"
         case .reviewRequired: "Review required"
@@ -61,17 +61,17 @@ enum CleanupSafety: Equatable, Sendable {
     }
 }
 
-struct CleanupTarget: Identifiable, Sendable {
-    let id: String
-    let title: String
-    let explanation: String
-    let relativePath: String
-    let category: CleanupCategory
-    let defaultSelected: Bool
-    let safety: CleanupSafety
-    let absolutePath: String?
+public struct CleanupTarget: Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let explanation: String
+    public let relativePath: String
+    public let category: CleanupCategory
+    public let defaultSelected: Bool
+    public let safety: CleanupSafety
+    public let absolutePath: String?
 
-    init(
+    public init(
         id: String,
         title: String,
         explanation: String,
@@ -91,12 +91,12 @@ struct CleanupTarget: Identifiable, Sendable {
         self.absolutePath = absolutePath
     }
 
-    var url: URL {
+    public var url: URL {
         if let absolutePath { return URL(fileURLWithPath: absolutePath, isDirectory: true) }
         return FileManager.default.homeDirectoryForCurrentUser.appending(path: relativePath)
     }
 
-    static let defaults: [CleanupTarget] = [
+    public static let defaults: [CleanupTarget] = [
         .init(id: "derived-data", title: "Derived Data", explanation: "Xcode build products, indexes, and logs. Recreated on the next build.", relativePath: "Library/Developer/Xcode/DerivedData", category: .xcode, defaultSelected: true, safety: .regenerable),
         .init(id: "xcode-docs", title: "Xcode Documentation Cache", explanation: "Downloaded documentation and search indexes. Xcode redownloads it as required.", relativePath: "Library/Developer/Shared/Documentation/DocSets", category: .xcode, defaultSelected: true, safety: .regenerable),
         .init(id: "xcode-archives", title: "Old Xcode Archives", explanation: "Archived app builds. Keep any archive you need for symbolication or export.", relativePath: "Library/Developer/Xcode/Archives", category: .xcode, defaultSelected: false, safety: .reviewRequired),
@@ -140,7 +140,7 @@ struct CleanupTarget: Identifiable, Sendable {
 
     /// Finds only known Unity/Xcode output inside the current user's temporary directory.
     /// It deliberately never exposes the complete macOS temporary tree as a cleanup target.
-    static func temporaryBuildArtifacts() -> [CleanupTarget] {
+    public static func temporaryBuildArtifacts() -> [CleanupTarget] {
         let temporaryDirectory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).standardizedFileURL
         guard temporaryDirectory.path.hasPrefix("/private/var/folders/") else { return [] }
         let manager = FileManager.default
@@ -184,9 +184,15 @@ struct CleanupTarget: Identifiable, Sendable {
     }
 }
 
-struct ScannedTarget: Identifiable, Sendable {
-    let target: CleanupTarget
-    let bytes: Int64
-    let lastModified: Date?
-    var id: String { target.id }
+public struct ScannedTarget: Identifiable, Sendable {
+    public let target: CleanupTarget
+    public let bytes: Int64
+    public let lastModified: Date?
+    public var id: String { target.id }
+
+    public init(target: CleanupTarget, bytes: Int64, lastModified: Date?) {
+        self.target = target
+        self.bytes = bytes
+        self.lastModified = lastModified
+    }
 }

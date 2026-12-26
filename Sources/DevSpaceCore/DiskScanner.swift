@@ -1,29 +1,12 @@
 import Foundation
 
-struct DiskMeasurement: Sendable {
-    let bytes: Int64
-    let lastModified: Date?
+public struct DiskMeasurement: Sendable {
+    public let bytes: Int64
+    public let lastModified: Date?
 }
 
-struct StoragePressure: Sendable {
-    enum Level: Sendable {
-        case normal
-        case warning
-        case urgent
-    }
-
-    let availableBytes: Int64
-    let totalBytes: Int64
-
-    var level: Level {
-        if availableBytes < 20_000_000_000 { return .urgent }
-        if availableBytes < 40_000_000_000 { return .warning }
-        return .normal
-    }
-}
-
-enum DiskScanner {
-    static func measure(of url: URL) -> DiskMeasurement {
+public enum DiskScanner {
+    public static func measure(of url: URL) -> DiskMeasurement {
         let manager = FileManager.default
         guard manager.fileExists(atPath: url.path) else { return DiskMeasurement(bytes: 0, lastModified: nil) }
         let lastModified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
@@ -39,13 +22,13 @@ enum DiskScanner {
         return DiskMeasurement(bytes: total, lastModified: lastModified)
     }
 
-    static func storagePressure() -> StoragePressure? {
+    public static func storagePressure(thresholds: StorageThresholds = StorageThresholds()) -> StoragePressure? {
         let root = URL(fileURLWithPath: "/", isDirectory: true)
         guard let values = try? root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey, .volumeTotalCapacityKey]) else {
             return nil
         }
         let available = values.volumeAvailableCapacityForImportantUsage ?? Int64(values.volumeAvailableCapacity ?? 0)
         guard available > 0, let total = values.volumeTotalCapacity, total > 0 else { return nil }
-        return StoragePressure(availableBytes: available, totalBytes: Int64(total))
+        return StoragePressure(availableBytes: available, totalBytes: Int64(total), thresholds: thresholds)
     }
 }
