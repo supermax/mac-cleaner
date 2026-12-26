@@ -39,3 +39,15 @@ private func folderTarget(_ url: URL, expansion: TargetExpansion) -> CleanupTarg
     #expect(downloads.defaultSelected == false)
     #expect(CleanupTarget.defaults.filter { $0.id != "downloads" }.allSatisfy { !$0.isReportOnly })
 }
+
+@Test func temporaryArtifactsFoundInUserTempDir() throws {
+    // FileManager's temp dir is /var/folders/…, a symlink into /private/var/folders/….
+    let root = try Fixture.makeTree(["Unity-iPhone-1.xcarchive/x": 10, "ResultBundle_2.xcresult/y": 10, "other/": 0])
+    let found = CleanupTarget.temporaryBuildArtifacts(in: root)
+    #expect(found.count == 2)
+    #expect(found.allSatisfy { $0.safety == .reviewRequired && !$0.defaultSelected })
+}
+
+@Test func temporaryArtifactsIgnoreDirsOutsideUserTemp() throws {
+    #expect(CleanupTarget.temporaryBuildArtifacts(in: FileManager.default.homeDirectoryForCurrentUser).isEmpty)
+}

@@ -109,11 +109,23 @@ public struct CleanupTarget: Identifiable, Sendable {
         self.relatedBundleIDPrefixes = RunningAppMatcher.prefixes(for: category)
     }
 
-    /// For `.children`, one unselected target per direct child (hidden files and `.localized` skipped).
+    /// For `.children`, one unselected target per direct child (hidden files and `.localized` skipped),
+    /// or the folder itself as a size-only item when it exists but can't be listed.
     /// For `.whole`, `[self]`.
     public func expanded() -> [CleanupTarget] {
         guard expansion == .children else { return [self] }
-        let entries = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        let entries: [URL]
+        do {
+            entries = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        } catch {
+            // Missing folder: nothing to show. Existing but unreadable (e.g. privacy settings): show the
+            // folder itself, size-only, so it is flagged as unreadable instead of silently disappearing.
+            guard (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil else { return [] }
+            var placeholder = self
+            placeholder.isReportOnly = true
+            placeholder.defaultSelected = false
+            return [placeholder]
+        }
         return entries
             .filter { $0.lastPathComponent != ".localized" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
@@ -191,8 +203,12 @@ public struct CleanupTarget: Identifiable, Sendable {
 
     /// Finds only known Unity/Xcode output inside the current user's temporary directory.
     /// It deliberately never exposes the complete macOS temporary tree as a cleanup target.
-    public static func temporaryBuildArtifacts() -> [CleanupTarget] {
-        let temporaryDirectory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).standardizedFileURL
+    public static func temporaryBuildArtifacts(in directory: URL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)) -> [CleanupTarget] {
+        // NSTemporaryDirectory() is /var/folders/…, a symlink to /private/var/folders/…. Resolve with realpath:
+        // URL.resolvingSymlinksInPath() strips the /private prefix again.
+        guard let resolved = realpath(directory.path, nil) else { return [] }
+        defer { free(resolved) }
+        let temporaryDirectory = URL(fileURLWithPath: String(cString: resolved), isDirectory: true)
         guard temporaryDirectory.path.hasPrefix("/private/var/folders/") else { return [] }
         let manager = FileManager.default
         guard let entries = try? manager.contentsOfDirectory(

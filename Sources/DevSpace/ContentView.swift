@@ -168,7 +168,7 @@ private struct CleanupRow: View {
                         .foregroundStyle(.tertiary)
                 }
                 if !item.isComplete {
-                    Label("Couldn't read everything inside. Size and date may be off.", systemImage: "exclamationmark.triangle")
+                    Label("Couldn't read everything inside. Size and date may be off. DevSpace may need access in System Settings › Privacy & Security.", systemImage: "exclamationmark.triangle")
                         .font(.caption2)
                         .foregroundStyle(.orange)
                 }

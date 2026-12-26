@@ -59,3 +59,36 @@ import Testing
     #expect((result.items.first?.bytes ?? 0) >= 1_500_000)
     #expect(result.items.first?.target.isReportOnly == true)
 }
+
+@Test func unreadableFolderIsShownNotDropped() async throws {
+    let root = try Fixture.makeTree(["cache/x.bin": 10])
+    let cache = root.appending(path: "cache")
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: cache.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cache.path) }
+    let target = CleanupTarget(id: "cache", title: "Cache", explanation: "", relativePath: "", category: .packages,
+                               defaultSelected: true, safety: .regenerable, absolutePath: cache.path)
+    let result = await ScanService(baseTargets: { [target] }).run()
+    let item = try #require(result.items.first { $0.id == "cache" })
+    #expect(item.isComplete == false)
+    #expect(item.target.defaultSelected == false)
+}
+
+@Test func unlistableChildrenFolderIsShownAsOneUnreadableItem() async throws {
+    let root = try Fixture.makeTree(["vms/a.pvm": 10])
+    let vms = root.appending(path: "vms")
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: vms.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: vms.path) }
+    let target = CleanupTarget(id: "vms", title: "VMs", explanation: "", relativePath: "", category: .virtualMachines,
+                               defaultSelected: false, safety: .reviewRequired, absolutePath: vms.path, expansion: .children)
+    let result = await ScanService(baseTargets: { [target] }).run()
+    let item = try #require(result.items.first { $0.id == "vms" })
+    #expect(item.isComplete == false)
+    #expect(item.target.isReportOnly)
+}
+
+@Test func missingFolderStillDropped() async {
+    let target = CleanupTarget(id: "gone", title: "Gone", explanation: "", relativePath: "", category: .packages,
+                               defaultSelected: true, safety: .regenerable, absolutePath: "/nonexistent-\(UUID().uuidString)")
+    let result = await ScanService(baseTargets: { [target] }).run()
+    #expect(result.items.isEmpty)
+}

@@ -59,7 +59,8 @@ public struct ScanService: Sendable {
 
     private static func measure(_ target: CleanupTarget) -> ScannedTarget? {
         let measurement = DiskScanner.measure(of: target.url)
-        guard measurement.bytes > 0 else { return nil }
+        // Empty items are dropped, but an unreadable one is kept so the user sees it couldn't be checked.
+        guard measurement.bytes > 0 || !measurement.isComplete else { return nil }
         var target = target
         // A partly unreadable item may be newer or larger than it looks: never tick it for the user.
         if !measurement.isComplete { target.defaultSelected = false }

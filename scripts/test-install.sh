@@ -26,9 +26,9 @@ make_build A; make_build B; make_build C
 ditto "$work/A/DevSpace.app" "$work/broken/DevSpace.app"
 print extra > "$work/broken/DevSpace.app/Contents/Resources/added-after-signing.txt"
 
-install_from() { # dir build [fail-step]
+install_from() { # dir build [fail-step] [signal-step]
   DEVSPACE_INSTALL_DIR="$1" DEVSPACE_SOURCE_APP="$work/$2/DevSpace.app" DEVSPACE_NO_OPEN=1 DEVSPACE_FAIL_AT="${3:-}" \
-    "$installer" >"$work/last.log" 2>&1
+    DEVSPACE_SIGNAL_AT="${4:-}" "$installer" >"$work/last.log" 2>&1
 }
 
 check() { # name condition-description result
@@ -57,6 +57,13 @@ for step in 4a 4b 4c 5; do
   install_from "$d" A "$step"; rc=$?
   [[ $rc != 0 && $(tree_hash "$d/DevSpace.app") == $(tree_hash "$work/C/DevSpace.app") && $(tree_hash "$d/.DevSpace.app.previous") == $(tree_hash "$work/B/DevSpace.app") && $(listing "$d") == ".DevSpace.app.previous DevSpace.app " ]]; ok=$?
   check "failureAtEachSwapStepRollsBack[$step]" "rc=$rc, contents: $(listing $d)" $ok
+done
+
+# interruptDuringSwapRestores: Ctrl-C/TERM after the installed app was moved aside
+for step in 4b 4c 5; do
+  install_from "$d" A "" "$step"; rc=$?
+  [[ $rc != 0 && $(tree_hash "$d/DevSpace.app") == $(tree_hash "$work/C/DevSpace.app") && $(tree_hash "$d/.DevSpace.app.previous") == $(tree_hash "$work/B/DevSpace.app") && $(listing "$d") == ".DevSpace.app.previous DevSpace.app " ]]; ok=$?
+  check "interruptDuringSwapRestores[$step]" "rc=$rc, contents: $(listing $d)" $ok
 done
 
 # failureOnFirstInstall
