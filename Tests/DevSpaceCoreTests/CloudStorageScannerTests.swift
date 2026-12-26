@@ -330,3 +330,36 @@ private func evict(_ urls: [URL], status: (URL) -> CloudStatusRead, enumerate: C
         Issue.record("expected unreadable"); return
     }
 }
+
+@Test func packageHiddenFolderIsChecked() throws {
+    let root = try Fixture.makeTree(["App.app/.hidden/x.bin": 1_000])
+    let pkg = root.appending(path: "App.app")
+    // Every file inside a package is read, hidden folders included (a drive's own root skips them).
+    #expect(CloudStorageScanner.enumerate(pkg, skipsTopLevelHidden: false).files.map(\.lastPathComponent) == ["x.bin"])
+    #expect(CloudStorageScanner.enumerate(pkg, skipsTopLevelHidden: true).files.isEmpty)
+    let hidden = pkg.appending(path: ".hidden")
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: hidden.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hidden.path) }
+    guard case .unreadable = CloudStatusReader.status(of: pkg) else {
+        Issue.record("expected unreadable"); return
+    }
+}
+
+@Test func packageChildStatesCombineFailClosed() {
+    let up = CloudFileStatus.downloaded(localBytes: 9, upload: .uploaded)
+    let childUnknown = CloudStatusRead.cloud(.downloaded(localBytes: 1, upload: .unknown))
+    func combine(_ own: CloudStatusRead, _ children: [CloudStatusRead], iCloud: Bool) -> CloudStatusRead {
+        CloudStatusReader.combinePackage(own: own, children: children, packageBytes: 9, toleratesStatelessChildren: iCloud)
+    }
+    // iCloud tracks a package as one item: stateless children are expected.
+    #expect(combine(.cloud(up), [childUnknown], iCloud: true) == .cloud(up))
+    // Elsewhere, a child that isn't confirmed uploaded makes the package unknown.
+    #expect(combine(.cloud(up), [childUnknown], iCloud: false) == .cloud(.downloaded(localBytes: 9, upload: .unknown)))
+    // A local file inside a cloud package, or cloud files inside a "local" package, is not a clear answer.
+    #expect(combine(.cloud(up), [.notCloud(localBytes: 1)], iCloud: true) == .cloud(.downloaded(localBytes: 9, upload: .unknown)))
+    #expect(combine(.notCloud(localBytes: 9), [childUnknown], iCloud: true) == .cloud(.downloaded(localBytes: 9, upload: .unknown)))
+    #expect(combine(.notCloud(localBytes: 9), [.notCloud(localBytes: 1)], iCloud: false) == .notCloud(localBytes: 9))
+    // Pending or unreadable inside always wins.
+    #expect(combine(.cloud(up), [.cloud(.downloaded(localBytes: 1, upload: .pending))], iCloud: true) == .cloud(.downloaded(localBytes: 9, upload: .pending)))
+    if case .unreadable = combine(.cloud(up), [.unreadable(reason: "x")], iCloud: true) {} else { Issue.record("expected unreadable") }
+}

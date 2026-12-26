@@ -132,7 +132,10 @@ public struct CloudStorageScanner: Sendable {
 
     /// Walks `dir` without following symlinks or opening files. A package is listed as one item. Hidden folders at the top of a drive
     /// (the provider's own .tmp and .Trash) are skipped. Stops early, marked incomplete, if the task is cancelled.
-    public static let defaultEnumerate: CloudEnumerate = { dir in
+    public static let defaultEnumerate: CloudEnumerate = { dir in enumerate(dir, skipsTopLevelHidden: true) }
+
+    /// `skipsTopLevelHidden` is for a drive's root only; a package's contents are always read in full.
+    public static func enumerate(_ dir: URL, skipsTopLevelHidden: Bool) -> CloudEnumeration {
         final class Errors: @unchecked Sendable { var urls: [URL] = [] }
         let errors = Errors()
         var files: [URL] = []
@@ -147,7 +150,7 @@ public struct CloudStorageScanner: Sendable {
             let name = url.lastPathComponent
             guard let values = try? url.resourceValues(forKeys: Set(keys)) else { errors.urls.append(url); continue }
             if values.isDirectory == true {
-                if walker.level == 1, name.hasPrefix(".") { walker.skipDescendants(); continue }
+                if skipsTopLevelHidden, walker.level == 1, name.hasPrefix(".") { walker.skipDescendants(); continue }
                 // A package syncs as one item, and the files inside it carry no upload state of their own.
                 if values.isPackage == true, values.isSymbolicLink != true {
                     walker.skipDescendants()

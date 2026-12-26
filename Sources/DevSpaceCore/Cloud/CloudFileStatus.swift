@@ -50,22 +50,16 @@ public enum CloudStatusReader {
     public static func status(of url: URL) -> CloudStatusRead {
         var info = stat()
         guard lstat(url.path, &info) == 0 else { return .unreadable(reason: "Couldn't read file information") }
-        // A package (an .app, a Keynote file) syncs as one item. Its contents are checked first and must be
-        // fully readable, with nothing inside waiting to upload; the package's own flags are read last, so
-        // the upload state used is the newest one.
+        // A package (an .app, a Keynote file) syncs as one item. Everything inside is read first and must be
+        // fully readable; the package's own flags are read last, so the upload state used is the newest one.
         var packageBytes: Int64?
+        var children: [CloudStatusRead] = []
         if info.st_mode & S_IFMT == S_IFDIR {
             let measurement = DiskScanner.measure(of: url)
             guard measurement.isComplete else { return .unreadable(reason: "Couldn't read everything inside this package") }
-            let listing = CloudStorageScanner.defaultEnumerate(url)
+            let listing = CloudStorageScanner.enumerate(url, skipsTopLevelHidden: false)
             guard listing.isComplete, listing.errors.isEmpty else { return .unreadable(reason: "Couldn't list everything inside this package") }
-            for child in listing.files {
-                switch status(of: child) {
-                case .unreadable(let why): return .unreadable(reason: "Inside the package: \(why)")
-                case .cloud(.downloaded(_, .pending)): return .cloud(.downloaded(localBytes: measurement.bytes, upload: .pending))
-                default: continue // files inside an iCloud package carry no upload state of their own
-                }
-            }
+            children = listing.files.map { status(of: $0) }
             packageBytes = measurement.bytes
             guard lstat(url.path, &info) == 0 else { return .unreadable(reason: "Couldn't read file information") }
         }
@@ -80,13 +74,55 @@ public enum CloudStatusReader {
         let logicalBytes = packageBytes ?? Int64(values.fileSize ?? Int(info.st_size))
         // A successful read with no cloud key at all is a confirmed local file: macOS leaves
         // isUbiquitousItem nil (not false) for ordinary files. Any cloud key present means cloud.
+        let own: CloudStatusRead
         if values.isUbiquitousItem != true, values.ubiquitousItemDownloadingStatus == nil, values.ubiquitousItemIsUploaded == nil,
            values.ubiquitousItemIsUploading == nil, !isDataless {
-            return .notCloud(localBytes: localBytes)
+            own = .notCloud(localBytes: localBytes)
+        } else {
+            own = .cloud(classify(downloading: values.ubiquitousItemDownloadingStatus, isUploaded: values.ubiquitousItemIsUploaded,
+                                  isUploading: values.ubiquitousItemIsUploading, isDataless: isDataless,
+                                  logicalBytes: logicalBytes, localBytes: localBytes))
         }
-        return .cloud(classify(downloading: values.ubiquitousItemDownloadingStatus, isUploaded: values.ubiquitousItemIsUploaded,
-                               isUploading: values.ubiquitousItemIsUploading, isDataless: isDataless,
-                               logicalBytes: logicalBytes, localBytes: localBytes))
+        guard let packageBytes else { return own }
+        // Only iCloud Drive is known to track a package as one item with stateless files inside.
+        let isICloud = url.path.contains("/Library/Mobile Documents/")
+        return combinePackage(own: own, children: children, packageBytes: packageBytes, toleratesStatelessChildren: isICloud)
+    }
+
+    /// A package's status from its own status and every file inside it. Fails closed: anything inside that is
+    /// unreadable or pending wins; a mix of local and cloud files, or (outside iCloud) a file inside that isn't
+    /// confirmed uploaded, makes the package `.unknown`.
+    public static func combinePackage(own: CloudStatusRead, children: [CloudStatusRead], packageBytes: Int64,
+                                      toleratesStatelessChildren: Bool) -> CloudStatusRead {
+        let unknown = CloudStatusRead.cloud(.downloaded(localBytes: packageBytes, upload: .unknown))
+        for child in children {
+            if case .unreadable(let why) = child { return .unreadable(reason: "Inside the package: \(why)") }
+        }
+        if children.contains(where: { if case .cloud(.downloaded(_, .pending)) = $0 { true } else { false } }) {
+            return .cloud(.downloaded(localBytes: packageBytes, upload: .pending))
+        }
+        let anyCloudChild = children.contains { if case .cloud = $0 { true } else { false } }
+        let anyLocalChild = children.contains { if case .notCloud = $0 { true } else { false } }
+        switch own {
+        case .unreadable:
+            return own
+        case .notCloud:
+            return anyCloudChild ? unknown : own
+        case .cloud(.onlineOnly):
+            return own
+        case .cloud(.downloaded(_, .uploaded)):
+            if anyLocalChild { return unknown }
+            let allChildrenConfirmed = children.allSatisfy {
+                switch $0 {
+                case .cloud(.downloaded(_, .uploaded)), .cloud(.onlineOnly): true
+                case .cloud(.downloaded(_, .unknown)): toleratesStatelessChildren
+                default: false
+                }
+            }
+            return allChildrenConfirmed ? own : unknown
+        case .cloud(.downloaded(_, let upload)):
+            return .cloud(.downloaded(localBytes: packageBytes, upload: upload))
+        }
     }
 
     /// The decision, separate from reading, so it can be tested without real cloud files.
