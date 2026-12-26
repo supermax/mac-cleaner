@@ -150,3 +150,17 @@ private func item(_ t: CleanupTarget, bytes: Int64 = 1, shared: [InodeKey: Int64
     #expect(result.items.map(\.id) == ["one"])
     #expect(result.items.first?.target.safety == .reviewRequired)
 }
+
+// The open-project probe looks only inside folders whose contents DevSpace doesn't know.
+@Test func probeSkipsKnownCaches() {
+    #expect(InUseProbe.shouldProbe(target("cache", "/a/DerivedData")) == false)
+}
+
+@Test func probeSkipsProjectArtifactsAndApps() {
+    #expect(InUseProbe.shouldProbe(target("builds", "/p/Game/Builds", safety: .reviewRequired, category: .projects)) == false)
+    #expect(InUseProbe.shouldProbe(target("app", "/Applications/Old.app", safety: .reviewRequired, category: .apps)) == false)
+}
+
+@Test func probeChecksReviewRequiredFolders() {
+    #expect(InUseProbe.shouldProbe(target("vm", "/u/Parallels/Win.pvm", safety: .reviewRequired, category: .virtualMachines)) == true)
+}

@@ -57,6 +57,9 @@ struct SettingsView: View {
                     }
                 }
                 Button("Add Folder…") { monitor.addProjectRoot() }
+                if let error = monitor.projectRootError {
+                    Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                }
                 Text("DevSpace looks for build output (Unity Library, node_modules, .build…) in these folders. Folders on external disks are skipped.")
                     .font(.caption).foregroundStyle(.secondary)
             }

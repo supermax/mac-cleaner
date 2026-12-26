@@ -17,6 +17,8 @@ final class StorageMonitor: ObservableObject {
     /// The last post failure that wasn't about permission (shown as-is).
     @Published var lastPostError: String?
     @Published var loginItemError: String?
+    /// Why the last folder chosen in Settings → Project folders wasn't added.
+    @Published var projectRootError: String?
     @Published var settings: MonitorSettings {
         didSet {
             let validated = settings.validated()
@@ -197,7 +199,12 @@ final class StorageMonitor: ObservableObject {
         panel.prompt = "Add"
         panel.message = "Choose folders that contain your projects. Only folders on this Mac's internal disk are scanned."
         guard panel.runModal() == .OK else { return }
+        projectRootError = nil
         for url in panel.urls where !settings.projectRoots.contains(url.path) {
+            if let reason = ProjectArtifactScanner.refusalReason(for: url) {
+                projectRootError = reason
+                continue
+            }
             settings.projectRoots.append(url.path)
         }
     }

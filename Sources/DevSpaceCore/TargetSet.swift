@@ -122,6 +122,13 @@ public struct ProbeResult: Sendable, Equatable {
 public enum InUseProbe {
     private final class Flag { var failed = false }
 
+    /// Whether to look inside `target` for open Unity projects before moving it. Only folders whose
+    /// contents DevSpace doesn't know are probed: built-in caches, project build output and app
+    /// bundles are skipped, so a routine cleanup doesn't fill the dialog with "couldn't check" lines.
+    public static func shouldProbe(_ target: CleanupTarget) -> Bool {
+        target.safety == .reviewRequired && target.category != .projects && target.category != .apps
+    }
+
     public static func openUnityProjects(
         under dirs: [URL],
         maxDepth: Int = 4,

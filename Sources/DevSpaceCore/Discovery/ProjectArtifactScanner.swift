@@ -47,11 +47,14 @@ public struct ProjectArtifactScanner: Sendable {
     public let maxDepth: Int
     public let staleDays: Int
     public let now: Date
+    public let home: URL
     private let isOnBootVolume: @Sendable (URL) -> Bool
 
     public init(roots: [URL], maxDepth: Int = 6, staleDays: Int = 30, now: Date = .now,
+                home: URL = FileManager.default.homeDirectoryForCurrentUser,
                 isOnBootVolume: @escaping @Sendable (URL) -> Bool = VolumeFilter.isOnBootVolume) {
         self.roots = roots
+        self.home = home
         self.maxDepth = maxDepth
         self.staleDays = staleDays
         self.now = now
@@ -65,10 +68,34 @@ public struct ProjectArtifactScanner: Sendable {
             .filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
+    /// Folders that hold app or system data rather than projects. App-managed node_modules there
+    /// would otherwise be offered as rebuildable.
+    static let systemFolders = ["/System", "/Library", "/Applications", "/opt", "/usr", "/bin", "/sbin", "/private", "/cores"]
+
+    /// Why `root` can't be a project folder, or nil if it can. Refused: the disk root, system
+    /// folders, the home folder and its parents (the walk would reach ~/Library), and ~/Library itself.
+    public static func refusalReason(for root: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String? {
+        let parts = root.standardizedFileURL.pathComponents
+        let homeParts = home.standardizedFileURL.pathComponents
+        func isInside(_ base: [String]) -> Bool { parts.count >= base.count && Array(parts.prefix(base.count)) == base }
+        if parts.count <= 1 { return "The whole disk can't be a project folder." }
+        if systemFolders.contains(where: { isInside(URL(fileURLWithPath: $0).pathComponents) }) {
+            return "\(root.path) holds system or app files, not projects."
+        }
+        if homeParts.count >= parts.count, Array(homeParts.prefix(parts.count)) == parts {
+            return "Choose the folder that holds your projects, not your whole home folder."
+        }
+        if isInside(homeParts + ["Library"]) { return "~/Library holds app data, not projects." }
+        return nil
+    }
+
+    /// The configured roots that are allowed (see `refusalReason`).
+    public var acceptedRoots: [URL] { roots.filter { Self.refusalReason(for: $0, home: home) == nil } }
+
     public func scan() -> [CleanupTarget] {
         var found: [String: CleanupTarget] = [:]
         var order: [String] = []
-        for root in roots { walk(root, depth: 0, root: root, found: &found, order: &order) }
+        for root in acceptedRoots { walk(root, depth: 0, root: root, found: &found, order: &order) }
         return order.compactMap { found[$0] }
     }
 

@@ -141,3 +141,29 @@ private func named(_ targets: [CleanupTarget], _ suffix: String) -> CleanupTarge
     let roots = ProjectArtifactScanner.defaultRoots(home: URL(fileURLWithPath: "/nonexistent-\(UUID().uuidString)"))
     #expect(roots.isEmpty)
 }
+
+// A whole home folder, its parents, ~/Library and system folders are never project folders:
+// app-managed node_modules there must not be offered as regenerable.
+@Test func homeAndLibraryRootsYieldNothing() throws {
+    let base = try Fixture.makeTree([
+        "home/Library/Application Support/App/ext/package.json": 1,
+        "home/Library/Application Support/App/ext/node_modules/m.js": 1,
+        "home/Git/web/package.json": 1,
+        "home/Git/web/node_modules/m.js": 1,
+    ])
+    let home = base.appending(path: "home")
+    for root in [home, base, home.appending(path: "Library"), home.appending(path: "Library/Application Support")] {
+        let found = ProjectArtifactScanner(roots: [root], home: home, isOnBootVolume: { _ in true }).scan()
+        #expect(found.isEmpty, "root \(root.path) should be refused")
+    }
+    let ok = ProjectArtifactScanner(roots: [home.appending(path: "Git")], home: home, isOnBootVolume: { _ in true }).scan()
+    #expect(ok.count == 1)
+}
+
+@Test func systemFoldersAreRefusedRoots() {
+    let home = URL(fileURLWithPath: "/Users/someone")
+    for path in ["/", "/opt/homebrew", "/Applications", "/System/Library", "/Library", "/usr/local", "/Users", "/Users/someone", "/Users/someone/Library/Caches"] {
+        #expect(ProjectArtifactScanner.refusalReason(for: URL(fileURLWithPath: path), home: home) != nil, "\(path)")
+    }
+    #expect(ProjectArtifactScanner.refusalReason(for: URL(fileURLWithPath: "/Users/someone/Git"), home: home) == nil)
+}

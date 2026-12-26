@@ -143,7 +143,9 @@ struct ContentView: View {
     }
 
     private var confirmationTitle: String {
-        model.confirmation.needsMoveAnyway ? "Quit running apps before cleanup" : "Move selected files to Trash?"
+        if !model.confirmation.warnings.isEmpty { return "Quit running apps before cleanup" }
+        if model.confirmation.needsMoveAnyway { return "Some folders couldn't be fully checked" }
+        return "Move selected files to Trash?"
     }
 }
 

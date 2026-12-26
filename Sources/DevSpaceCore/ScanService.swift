@@ -34,9 +34,12 @@ public struct ScanService: Sendable {
     /// The full scan used by the window and the daily background scan: built-in locations plus discovery
     /// (project build output, unused apps, large old files). `runningBundleIDs` keeps open apps out of the list.
     public static func standard(settings: MonitorSettings, runningBundleIDs: Set<String> = []) -> ScanService {
-        let roots = settings.projectRoots.isEmpty
+        let configured = settings.projectRoots.isEmpty
             ? ProjectArtifactScanner.defaultRoots()
             : settings.projectRoots.map { URL(fileURLWithPath: $0) }
+        // A refused root (the home folder, ~/Library, a system folder) is neither scanned nor excluded
+        // from the large-file search.
+        let roots = ProjectArtifactScanner(roots: configured).acceptedRoots
         return ScanService(
             thresholds: settings.thresholds,
             extraSources: [

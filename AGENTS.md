@@ -25,7 +25,7 @@ DevSpace is a local, native macOS cleanup assistant for game-development machine
 - Keep cleanup reversible: use `NSWorkspace.shared.recycle`; do not introduce permanent deletion.
 - Detect relevant running applications before cleanup and preserve the explicit confirmation dialog.
 - Scheduled runs may scan and notify but must never move items to Trash.
-- Project artifact discovery is limited to configured project roots on the boot volume and to the artifact names in ProjectArtifactScanner. Generic build/dist/bin/obj/out and Unity Builds are review-required and never preselected. Never offer a project's source folders.
+- Project artifact discovery is limited to configured project roots on the boot volume (never the disk root, a system folder, the home folder or its parents, or ~/Library) and to the artifact names in ProjectArtifactScanner. Generic build/dist/bin/obj/out and Unity Builds are review-required and never preselected. Never offer a project's source folders.
 - Temporary build-artifact discovery must stay narrowly scoped to known Unity/Xcode outputs inside the current user's temporary directory.
 
 ## Verification

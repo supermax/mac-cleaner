@@ -53,7 +53,9 @@ final class CleanerViewModel: ObservableObject {
             return RunningApp(bundleID: bundleID, name: app.localizedName)
         }
         let targets = covered.map(\.target)
-        let directories = effective.filter { (try? $0.target.url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }
+        let directories = effective.filter {
+            InUseProbe.shouldProbe($0.target) && (try? $0.target.url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+        }
         Task.detached(priority: .userInitiated) {
             let appWarnings = RunningAppMatcher.warnings(for: targets, running: running)
             let probe = InUseProbe.openUnityProjects(under: directories.map(\.target.url))
