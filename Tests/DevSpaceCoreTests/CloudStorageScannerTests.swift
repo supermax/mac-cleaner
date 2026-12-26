@@ -319,3 +319,14 @@ private func evict(_ urls: [URL], status: (URL) -> CloudStatusRead, enumerate: C
     }
     #expect(bytes >= 50_000)
 }
+
+// A package whose contents can't all be read must not look evictable or local.
+@Test func packageWithUnreadableContentsIsUnreadable() throws {
+    let root = try Fixture.makeTree(["App.app/Contents/Locked/x.bin": 1_000])
+    let locked = root.appending(path: "App.app/Contents/Locked")
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+    guard case .unreadable = CloudStatusReader.status(of: root.appending(path: "App.app")) else {
+        Issue.record("expected unreadable"); return
+    }
+}

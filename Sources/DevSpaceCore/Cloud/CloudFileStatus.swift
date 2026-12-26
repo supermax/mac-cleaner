@@ -50,6 +50,25 @@ public enum CloudStatusReader {
     public static func status(of url: URL) -> CloudStatusRead {
         var info = stat()
         guard lstat(url.path, &info) == 0 else { return .unreadable(reason: "Couldn't read file information") }
+        // A package (an .app, a Keynote file) syncs as one item. Its contents are checked first and must be
+        // fully readable, with nothing inside waiting to upload; the package's own flags are read last, so
+        // the upload state used is the newest one.
+        var packageBytes: Int64?
+        if info.st_mode & S_IFMT == S_IFDIR {
+            let measurement = DiskScanner.measure(of: url)
+            guard measurement.isComplete else { return .unreadable(reason: "Couldn't read everything inside this package") }
+            let listing = CloudStorageScanner.defaultEnumerate(url)
+            guard listing.isComplete, listing.errors.isEmpty else { return .unreadable(reason: "Couldn't list everything inside this package") }
+            for child in listing.files {
+                switch status(of: child) {
+                case .unreadable(let why): return .unreadable(reason: "Inside the package: \(why)")
+                case .cloud(.downloaded(_, .pending)): return .cloud(.downloaded(localBytes: measurement.bytes, upload: .pending))
+                default: continue // files inside an iCloud package carry no upload state of their own
+                }
+            }
+            packageBytes = measurement.bytes
+            guard lstat(url.path, &info) == 0 else { return .unreadable(reason: "Couldn't read file information") }
+        }
         var fresh = url
         fresh.removeAllCachedResourceValues() // a re-check must not see the values read at scan time
         let values: URLResourceValues
@@ -57,11 +76,8 @@ public enum CloudStatusReader {
             return .unreadable(reason: error.localizedDescription)
         }
         let isDataless = info.st_flags & datalessFlag != 0
-        // A package (an .app, a Keynote file) is one cloud item: measure everything inside it.
-        let isDirectory = info.st_mode & S_IFMT == S_IFDIR
-        let localBytes = isDirectory ? DiskScanner.measure(of: url).bytes
-            : Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? Int(info.st_blocks) * 512)
-        let logicalBytes = isDirectory ? localBytes : Int64(values.fileSize ?? Int(info.st_size))
+        let localBytes = packageBytes ?? Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? Int(info.st_blocks) * 512)
+        let logicalBytes = packageBytes ?? Int64(values.fileSize ?? Int(info.st_size))
         // A successful read with no cloud key at all is a confirmed local file: macOS leaves
         // isUbiquitousItem nil (not false) for ordinary files. Any cloud key present means cloud.
         if values.isUbiquitousItem != true, values.ubiquitousItemDownloadingStatus == nil, values.ubiquitousItemIsUploaded == nil,
