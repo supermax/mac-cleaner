@@ -28,7 +28,9 @@ struct ContentView: View {
                                     if selected { model.selection.insert(item.id) }
                                     else { model.selection.remove(item.id) }
                                 }
-                            )
+                            ),
+                            onReveal: { model.reveal(item) },
+                            onCopyPath: { model.copyPath(item) }
                         )
                     }
                 }
@@ -133,6 +135,8 @@ struct ContentView: View {
 private struct CleanupRow: View {
     let item: ScannedTarget
     @Binding var isSelected: Bool
+    let onReveal: () -> Void
+    let onCopyPath: () -> Void
     var body: some View {
         HStack(spacing: 14) {
             Toggle("", isOn: $isSelected)
@@ -165,8 +169,16 @@ private struct CleanupRow: View {
             Spacer()
             Text(CleanerViewModel.formatter.string(fromByteCount: item.bytes)).font(.headline.monospacedDigit())
                 .help(sizeHelp)
+            Button(action: onReveal) { Image(systemName: "magnifyingglass") }
+                .buttonStyle(.borderless)
+                .help("Reveal in Finder")
+                .accessibilityLabel("Reveal \(item.target.title) in Finder")
         }
         .padding(.vertical, 6)
+        .contextMenu {
+            Button("Reveal in Finder", action: onReveal)
+            Button("Copy Path", action: onCopyPath)
+        }
     }
     private var sizeHelp: String {
         var text = "Space used on disk. Hard-linked files are counted once; APFS clones are counted in full for each copy."

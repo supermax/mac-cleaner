@@ -97,6 +97,24 @@ final class CleanerViewModel: ObservableObject {
         }
     }
 
+    /// Shows the item in Finder. Never changes the selection, reads contents, or downloads cloud files.
+    func reveal(_ item: ScannedTarget) {
+        switch FinderReveal.resolve(item.target.url) {
+        case .select(let url):
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        case .openParent(let parent):
+            NSWorkspace.shared.open(parent)
+            status = "\(item.target.title) no longer exists. Showing its folder — scan again to refresh the list."
+        case .missing:
+            status = "\(item.target.title) no longer exists. Scan again to refresh the list."
+        }
+    }
+
+    func copyPath(_ item: ScannedTarget) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(item.target.url.path, forType: .string)
+    }
+
     func openTrash() {
         NSWorkspace.shared.open(FileManager.default.homeDirectoryForCurrentUser.appending(path: ".Trash"))
     }
