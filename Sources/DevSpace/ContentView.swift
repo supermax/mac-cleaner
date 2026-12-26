@@ -57,6 +57,8 @@ struct ContentView: View {
                 footer
             }
         }
+        // Fill the window and pin to the top, so a short tab doesn't float in the middle.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .alert(confirmationTitle, isPresented: $model.showingConfirmation) {
             Button("Cancel", role: .cancel) {}
             Button(model.plan.needsMoveAnyway ? "Move Anyway" : "Move to Trash", role: .destructive) { model.clean() }

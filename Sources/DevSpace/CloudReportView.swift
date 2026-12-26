@@ -112,8 +112,10 @@ struct CloudReportView: View {
             } else if !model.hasChecked {
                 ContentUnavailableView("Cloud drives not checked yet", systemImage: "icloud",
                                        description: Text("DevSpace reads each file's sync status only. It never opens or downloads files."))
+                    .frame(maxHeight: .infinity)
             } else if model.reports.isEmpty {
                 ContentUnavailableView("No cloud drives found", systemImage: "icloud.slash")
+                    .frame(maxHeight: .infinity)
             } else {
                 List {
                     ForEach(model.reports, id: \.provider.root) { report in
@@ -123,6 +125,7 @@ struct CloudReportView: View {
                 .listStyle(.inset)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .alert("Remove downloaded copy?", isPresented: $model.showingRemoveConfirmation) {
             Button("Cancel", role: .cancel) { model.pendingRemoval = [] }
             Button("Remove Download") { model.removeDownloads() }
