@@ -57,8 +57,11 @@ public enum CloudStatusReader {
             return .unreadable(reason: error.localizedDescription)
         }
         let isDataless = info.st_flags & datalessFlag != 0
-        let localBytes = Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? Int(info.st_blocks) * 512)
-        let logicalBytes = Int64(values.fileSize ?? Int(info.st_size))
+        // A package (an .app, a Keynote file) is one cloud item: measure everything inside it.
+        let isDirectory = info.st_mode & S_IFMT == S_IFDIR
+        let localBytes = isDirectory ? DiskScanner.measure(of: url).bytes
+            : Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? Int(info.st_blocks) * 512)
+        let logicalBytes = isDirectory ? localBytes : Int64(values.fileSize ?? Int(info.st_size))
         // A successful read with no cloud key at all is a confirmed local file: macOS leaves
         // isUbiquitousItem nil (not false) for ordinary files. Any cloud key present means cloud.
         if values.isUbiquitousItem != true, values.ubiquitousItemDownloadingStatus == nil, values.ubiquitousItemIsUploaded == nil,

@@ -296,3 +296,26 @@ private func evict(_ urls: [URL], status: (URL) -> CloudStatusRead, enumerate: C
     let folder = try #require(try report(root, ["a": uploaded, ".DS_Store": pending]).folders.first)
     #expect(folder.blockingCount == 0)
 }
+
+// iCloud tracks a package (an .app, a Keynote file) as one item; files inside it carry no upload state.
+@Test func packageCountsAsOneItem() throws {
+    let root = try Fixture.makeTree(["F/App.app/Contents/Info.plist": 1, "F/App.app/Contents/PkgInfo": 1])
+    let folder = try #require(try report(root, ["App.app": uploaded, "Info.plist": unknown, "PkgInfo": unknown]).folders.first { $0.url.lastPathComponent == "F" })
+    #expect(folder.blockingCount == 0)
+    #expect(folder.evictableCount == 1)
+}
+
+@Test func evictorTreatsPackageAsOneItem() throws {
+    let root = try Fixture.makeTree(["App.app/Contents/Info.plist": 1])
+    let (result, called) = evict([root.appending(path: "App.app")], status: statuses(["App.app": uploaded, "Info.plist": unknown]))
+    #expect(called == ["App.app"])
+    #expect(result.skipped.isEmpty)
+}
+
+@Test func packageStatusMeasuresContents() throws {
+    let root = try Fixture.makeTree(["App.app/Contents/big.bin": 50_000])
+    guard case .notCloud(let bytes) = CloudStatusReader.status(of: root.appending(path: "App.app")) else {
+        Issue.record("expected notCloud"); return
+    }
+    #expect(bytes >= 50_000)
+}

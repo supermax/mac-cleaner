@@ -130,13 +130,13 @@ public struct CloudStorageScanner: Sendable {
     /// so they would otherwise block every folder.
     static let ignoredNames: Set<String> = [".DS_Store", "Icon\r"]
 
-    /// Walks `dir` without following symlinks or opening files. Hidden folders at the top of a drive
+    /// Walks `dir` without following symlinks or opening files. A package is listed as one item. Hidden folders at the top of a drive
     /// (the provider's own .tmp and .Trash) are skipped. Stops early, marked incomplete, if the task is cancelled.
     public static let defaultEnumerate: CloudEnumerate = { dir in
         final class Errors: @unchecked Sendable { var urls: [URL] = [] }
         let errors = Errors()
         var files: [URL] = []
-        let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey]
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .isPackageKey]
         guard let walker = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: keys, options: [],
                                                           errorHandler: { url, _ in errors.urls.append(url); return true }) else {
             return CloudEnumeration(files: [], errors: [dir])
@@ -147,7 +147,12 @@ public struct CloudStorageScanner: Sendable {
             let name = url.lastPathComponent
             guard let values = try? url.resourceValues(forKeys: Set(keys)) else { errors.urls.append(url); continue }
             if values.isDirectory == true {
-                if walker.level == 1, name.hasPrefix(".") { walker.skipDescendants() }
+                if walker.level == 1, name.hasPrefix(".") { walker.skipDescendants(); continue }
+                // A package syncs as one item, and the files inside it carry no upload state of their own.
+                if values.isPackage == true, values.isSymbolicLink != true {
+                    walker.skipDescendants()
+                    files.append(url)
+                }
                 continue
             }
             guard values.isRegularFile == true, values.isSymbolicLink != true, !ignoredNames.contains(name) else { continue }
@@ -258,8 +263,8 @@ public enum CloudEvictor {
     ) -> CloudEvictionResult {
         var result = CloudEvictionResult()
         for url in urls {
-            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-            if values?.isDirectory == true, values?.isSymbolicLink != true {
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey])
+            if values?.isDirectory == true, values?.isSymbolicLink != true, values?.isPackage != true {
                 evictFolder(url, status: status, enumerate: enumerate, evict: evict, into: &result)
             } else {
                 evictFile(url, status: status, evict: evict, into: &result)
