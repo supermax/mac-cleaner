@@ -1,6 +1,8 @@
 import AppKit
+import Combine
 import DevSpaceCore
 import ServiceManagement
+import UserNotifications
 
 /// Watches free space in the background and notifies when it runs low.
 /// Scheduled checks may scan and notify, but never move anything to Trash.
@@ -10,33 +12,37 @@ final class StorageMonitor: ObservableObject {
     @Published var lastCheck: Date?
     @Published var lastReclaimableBytes: Int64?
     @Published var trashSize: TrashSize?
-    /// Shown in the menu bar and Settings while notifications can't be delivered.
-    @Published var notificationProblem: String?
+    /// The real macOS permission, refreshed on each check and whenever the menu or Settings appears.
+    @Published var authorizationStatus: UNAuthorizationStatus?
+    /// The last post failure that wasn't about permission (shown as-is).
+    @Published var lastPostError: String?
     @Published var loginItemError: String?
     @Published var settings: MonitorSettings {
         didSet {
+            let validated = settings.validated()
+            if validated != settings { settings = validated; return }
             settings.save(to: defaults)
             if oldValue.checkIntervalMinutes != settings.checkIntervalMinutes { scheduleTimer() }
             if oldValue.dailyFullScan != settings.dailyFullScan { scheduleFullScan() }
             if oldValue.launchAtLogin != settings.launchAtLogin { applyLoginItem() }
-            if oldValue.thresholds != settings.thresholds { checkNow() }
+            if oldValue.notificationsEnabled != settings.notificationsEnabled, settings.notificationsEnabled { askPermissionIfNeeded() }
+            if oldValue.thresholds != settings.thresholds || oldValue.notificationsEnabled != settings.notificationsEnabled { checkNow() }
         }
     }
 
-    private let defaults: UserDefaults
+    private var defaults: UserDefaults { .standard }
     private var runner: MonitorRunner!
     private var timer: Timer?
     private var fullScanScheduler: NSBackgroundActivityScheduler?
     private var wakeObserver: NSObjectProtocol?
+    private var itemsSubscription: AnyCancellable?
     private var started = false
+    private var measuringTrash = false
 
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        self.settings = MonitorSettings.load(from: defaults)
-        let state = MonitorSettings.loadState(from: defaults)
-        if state.lastFailureReason != nil { notificationProblem = state.lastFailureReason }
+    init() {
+        self.settings = MonitorSettings.load(from: .standard)
         runner = MonitorRunner(
-            state: state,
+            state: MonitorSettings.loadState(from: .standard),
             thresholds: { MonitorSettings.load(from: .standard).thresholds },
             readAvailable: { DiskScanner.storagePressure()?.availableBytes },
             post: { [weak self] level, available in
@@ -51,9 +57,24 @@ final class StorageMonitor: ObservableObject {
 
     var isBundled: Bool { NotificationService.isAvailable }
 
-    func start() {
+    /// What to tell the user about notifications, or nil when all is well.
+    var notificationProblem: String? {
+        guard settings.notificationsEnabled else { return nil }
+        guard isBundled else { return "Notifications are available in the installed app." }
+        switch authorizationStatus {
+        case .denied: return "Notifications are off — turn them on in System Settings › Notifications › DevSpace"
+        case .notDetermined: return "DevSpace hasn't been allowed to send notifications yet."
+        default: return lastPostError
+        }
+    }
+
+    /// Starts checks. Called once from the app delegate at launch, independent of any view.
+    func start(observing model: CleanerViewModel) {
         guard !started else { return }
         started = true
+        itemsSubscription = model.$items.sink { [weak self] items in
+            if !items.isEmpty { self?.update(from: items) }
+        }
         NotificationService.registerCategory()
         scheduleTimer()
         scheduleFullScan()
@@ -62,13 +83,17 @@ final class StorageMonitor: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in self?.runCheck(manual: false) }
         }
-        // Show free space right away; if a notification is due, posting asks for permission first.
-        refreshReadings()
+        askPermissionIfNeeded()
         runCheck(manual: false)
     }
 
     /// A manual check: ignores the 15-minute wait after a failed notification.
     func checkNow() { runCheck(manual: true) }
+
+    /// Re-reads the permission; call when the menu or Settings appears.
+    func refreshAuthorization() {
+        Task { authorizationStatus = await NotificationService.authorizationStatus() }
+    }
 
     /// Called with each completed window scan, so notifications can say how much is reclaimable.
     func update(from items: [ScannedTarget]) {
@@ -79,22 +104,46 @@ final class StorageMonitor: ObservableObject {
         items.filter { $0.target.safety == .regenerable && !$0.target.isReportOnly }.reduce(0) { $0 + $1.bytes }
     }
 
-    private func refreshReadings() {
-        pressure = DiskScanner.storagePressure(thresholds: settings.thresholds)
-        trashSize = DiskScanner.trashSize()
+    /// Asks once, outside any check. When the user allows it, check again so an owed alert goes out.
+    private func askPermissionIfNeeded() {
+        guard isBundled, settings.notificationsEnabled else { return }
+        Task {
+            guard await NotificationService.authorizationStatus() == .notDetermined else { return }
+            let granted = await NotificationService.requestAuthorization()
+            authorizationStatus = await NotificationService.authorizationStatus()
+            if granted { checkNow() }
+        }
     }
 
     private func runCheck(manual: Bool) {
-        refreshReadings()
+        // Free space is a cheap volume query; the Trash walk happens off the main thread.
+        pressure = DiskScanner.storagePressure(thresholds: settings.thresholds)
         Task {
-            let outcome = await runner.check(ignoreBackoff: manual)
-            refreshReadings()
-            lastCheck = .now
-            let pendingFailure = await runner.currentState.lastFailureReason
-            if let failure = outcome.failure {
-                notificationProblem = failure
-            } else if outcome.posted != nil || pendingFailure == nil {
-                notificationProblem = nil
+            if settings.notificationsEnabled {
+                let outcome = await runner.check(ignoreBackoff: manual)
+                if outcome.available != nil { lastCheck = .now }
+                if outcome.posted != nil { lastPostError = nil }
+                if let failure = outcome.failure, outcome.failure != NotificationError.notAuthorized(.denied).reason,
+                   failure != NotificationError.notAuthorized(.notDetermined).reason {
+                    lastPostError = failure
+                }
+            } else {
+                lastCheck = .now
+            }
+            pressure = DiskScanner.storagePressure(thresholds: settings.thresholds)
+            authorizationStatus = await NotificationService.authorizationStatus()
+            measureTrash()
+        }
+    }
+
+    private func measureTrash() {
+        guard !measuringTrash else { return }
+        measuringTrash = true
+        Task.detached(priority: .utility) {
+            let size = DiskScanner.trashSize()
+            await MainActor.run { [weak self] in
+                self?.trashSize = size
+                self?.measuringTrash = false
             }
         }
     }
@@ -117,10 +166,9 @@ final class StorageMonitor: ObservableObject {
         scheduler.interval = 24 * 3600
         scheduler.tolerance = 2 * 3600
         scheduler.qualityOfService = .utility
-        let thresholds = settings.thresholds
         scheduler.schedule { [weak self] completion in
             Task {
-                let result = await ScanService(thresholds: thresholds).run()
+                let result = await ScanService(thresholds: MonitorSettings.load(from: .standard).thresholds).run()
                 await MainActor.run { self?.lastReclaimableBytes = StorageMonitor.reclaimable(result.items) }
                 completion(.finished)
             }

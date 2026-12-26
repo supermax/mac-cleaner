@@ -14,6 +14,17 @@ public struct MonitorState: Codable, Sendable, Equatable {
     public var lastFailureReason: String?
 
     public init() {}
+
+    /// Missing keys keep their defaults, so adding a field never resets the monitor.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        observedLevel = try c.decodeIfPresent(StoragePressure.Level.self, forKey: .observedLevel) ?? .normal
+        lastWarningNotification = try c.decodeIfPresent(Date.self, forKey: .lastWarningNotification)
+        lastUrgentNotification = try c.decodeIfPresent(Date.self, forKey: .lastUrgentNotification)
+        pendingLevel = try c.decodeIfPresent(StoragePressure.Level.self, forKey: .pendingLevel)
+        lastFailedAttempt = try c.decodeIfPresent(Date.self, forKey: .lastFailedAttempt)
+        lastFailureReason = try c.decodeIfPresent(String.self, forKey: .lastFailureReason)
+    }
 }
 
 /// Decides when to notify about low storage. Pure: no clock, no I/O.

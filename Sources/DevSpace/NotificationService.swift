@@ -10,6 +10,7 @@ enum NotificationError: Error {
     var reason: String {
         switch self {
         case .unavailable: "Notifications are available in the installed app."
+        case .notAuthorized(.notDetermined): "DevSpace hasn't been allowed to send notifications yet."
         case .notAuthorized: "Notifications are off."
         case .postFailed(let message): "Couldn't show the notification: \(message)"
         }
@@ -55,11 +56,9 @@ enum NotificationService {
 
     static func post(level: StoragePressure.Level, availableBytes: Int64, reclaimableBytes: Int64?) async -> Result<Void, NotificationError> {
         guard isAvailable else { return .failure(.unavailable) }
-        var status = await authorizationStatus()
-        if status == .notDetermined {
-            _ = await requestAuthorization()
-            status = await authorizationStatus()
-        }
+        // Never wait for the permission prompt here: this runs inside a monitor check, and an
+        // unanswered prompt would hold every later check. StorageMonitor asks separately.
+        let status = await authorizationStatus()
         guard status == .authorized || status == .provisional else { return .failure(.notAuthorized(status)) }
 
         let content = UNMutableNotificationContent()

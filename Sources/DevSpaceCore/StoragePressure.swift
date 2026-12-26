@@ -7,6 +7,15 @@ public struct StorageThresholds: Sendable, Codable, Equatable {
 
     public init() {}
 
+    /// Missing keys keep their defaults.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = StorageThresholds()
+        warningBytes = try c.decodeIfPresent(Int64.self, forKey: .warningBytes) ?? d.warningBytes
+        urgentBytes = try c.decodeIfPresent(Int64.self, forKey: .urgentBytes) ?? d.urgentBytes
+        recoveryMarginBytes = try c.decodeIfPresent(Int64.self, forKey: .recoveryMarginBytes) ?? d.recoveryMarginBytes
+    }
+
     public func level(forAvailable available: Int64) -> StoragePressure.Level {
         if available < urgentBytes { return .urgent }
         if available < warningBytes { return .warning }

@@ -14,7 +14,7 @@ struct SettingsView: View {
                 Stepper(value: gigabytes(\.thresholds.urgentBytes), in: 1...400, step: 1) {
                     Text("Urgent below \(gigabytes(\.thresholds.urgentBytes).wrappedValue) GB free")
                 }
-                Stepper(value: gigabytes(\.thresholds.recoveryMarginBytes), in: 0...50, step: 1) {
+                Stepper(value: gigabytes(\.thresholds.recoveryMarginBytes), in: 1...50, step: 1) {
                     Text("Recovery margin \(gigabytes(\.thresholds.recoveryMarginBytes).wrappedValue) GB")
                 }
                 .help("Free space must rise this far above a threshold before DevSpace treats it as recovered.")
@@ -26,14 +26,21 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Notifications") {
+                Toggle("Send low-storage notifications", isOn: $monitor.settings.notificationsEnabled)
+                    .disabled(!monitor.isBundled)
                 if !monitor.isBundled {
                     Text("Notifications and login item are available in the installed app.")
                         .foregroundStyle(.secondary)
-                } else if let problem = monitor.notificationProblem {
-                    Text(problem).foregroundStyle(.orange)
+                } else if monitor.settings.notificationsEnabled {
+                    if let problem = monitor.notificationProblem {
+                        Text(problem).foregroundStyle(.orange)
+                    } else {
+                        Text("macOS allows DevSpace to send notifications.").foregroundStyle(.secondary)
+                    }
                     Button("Open Notification Settings…") { monitor.openNotificationSettings() }
                 } else {
-                    Text("Notifications are on.").foregroundStyle(.secondary)
+                    Text("DevSpace still checks free space and shows it in the menu bar, but won't send alerts.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             Section("Startup") {
@@ -45,7 +52,8 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460)
+        .onAppear { monitor.refreshAuthorization() }
+        .frame(width: 480, height: 600)
         .padding(.vertical, 8)
     }
 

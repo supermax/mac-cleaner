@@ -4,6 +4,7 @@ import DevSpaceCore
 struct MenuBarView: View {
     @ObservedObject var monitor: StorageMonitor
     let openMain: () -> Void
+    @Environment(\.openSettings) private var openSettings
     private let formatter = CleanerViewModel.formatter
 
     var body: some View {
@@ -23,18 +24,28 @@ struct MenuBarView: View {
         }
         if let problem = monitor.notificationProblem {
             Divider()
-            Text(monitor.isBundled
-                 ? "Notifications are off — turn them on in System Settings › Notifications › DevSpace"
-                 : problem)
+            Text(problem)
             if monitor.isBundled {
                 Button("Open Notification Settings…") { monitor.openNotificationSettings() }
             }
+        } else if !monitor.settings.notificationsEnabled {
+            Divider()
+            Text("Low-storage notifications are turned off in Settings")
         }
         Divider()
         Button("Check now") { monitor.checkNow() }
+            .onAppear { monitor.refreshAuthorization() }
         Button("Open DevSpace") { openMain() }
-        SettingsLink { Text("Settings…") }
-            .keyboardShortcut(",")
+        Button("Settings…") {
+            // A menu bar menu doesn't activate the app, so the Settings window would open behind
+            // other apps (or not at all). Activate first, then bring the window forward.
+            NSApp.activate()
+            openSettings()
+            DispatchQueue.main.async {
+                NSApp.windows.first { $0.identifier?.rawValue.contains("Settings") == true }?.makeKeyAndOrderFront(nil)
+            }
+        }
+        .keyboardShortcut(",")
         Divider()
         Button("Quit DevSpace") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
