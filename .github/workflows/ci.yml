@@ -20,8 +20,17 @@ jobs:
       - name: Build Swift package
         run: swift build -c release
 
+      - name: Run tests
+        run: swift test
+
       - name: Package application bundle
         run: ./scripts/build-app.sh
+
+      - name: Verify code signature
+        run: codesign --verify --deep --strict --verbose=2 dist/DevSpace.app
+
+      - name: Test installer
+        run: ./scripts/test-install.sh
 
       - name: Validate bundle metadata
         run: plutil -lint dist/DevSpace.app/Contents/Info.plist

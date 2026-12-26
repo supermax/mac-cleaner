@@ -13,7 +13,7 @@ DevSpace is a local, native macOS cleanup assistant for game-development machine
 - `Sources/DevSpace/` is the SwiftUI app. `ContentView.swift` owns scanning, selection, running-app warnings, and cleanup UI.
 - `Tests/DevSpaceCoreTests/` holds Swift Testing tests for the core library (`swift test`).
 - `Resources/` contains the app icon and bundle metadata.
-- `scripts/build-app.sh` creates `dist/DevSpace.app`.
+- `scripts/build-app.sh` creates and signs `dist/DevSpace.app`. `scripts/install-app.sh` installs it; `scripts/test-install.sh` tests the installer.
 
 ## Safety rules
 
@@ -31,6 +31,7 @@ swift build
 swift test
 ./scripts/build-app.sh
 codesign --verify --deep --strict --verbose=2 dist/DevSpace.app
+./scripts/test-install.sh
 ```
 
-For local work, launch the installed copy with `open -a DevSpace` after rebuilding and replacing `/Applications/DevSpace.app`.
+For local work, install with `./scripts/install-app.sh`, which replaces `/Applications/DevSpace.app` safely and opens it. Behavior that needs an app bundle (notifications, login item) is verified only on that installed copy.

@@ -23,7 +23,18 @@ To open it as a regular app from Xcode, open `Package.swift`, choose the **DevSp
 
 ## Install in Applications
 
-The app is packaged with a custom icon. Build it with `./scripts/build-app.sh`, then drag `dist/DevSpace.app` into Applications. The provided installer command will do this for you once during setup; after that, launch DevSpace from Launchpad, Spotlight, or your Applications folder.
+```bash
+./scripts/build-app.sh
+./scripts/install-app.sh
+```
+
+`install-app.sh` checks the new build's signature, quits a running DevSpace (it never force-quits it), replaces `/Applications/DevSpace.app`, checks the installed copy, and opens it. The previous version is kept as `/Applications/.DevSpace.app.previous`. If any step fails, the previous app is put back.
+
+The build is signed ad-hoc by default. Ad-hoc signatures change on every build, so macOS may ask again for notification permission and the login item after a rebuild. To avoid that, sign with your Apple Development identity:
+
+```bash
+DEVSPACE_SIGN_IDENTITY="Apple Development: Your Name (TEAMID)" ./scripts/build-app.sh
+```
 
 ## Development
 
@@ -31,8 +42,10 @@ Requirements: macOS 14+ and Xcode/Swift 6.
 
 ```bash
 swift build
+swift test
 ./scripts/build-app.sh
-open dist/DevSpace.app
+./scripts/test-install.sh   # installer tests in a temporary folder
+./scripts/install-app.sh
 ```
 
 See [AGENTS.md](AGENTS.md) for the project architecture and the safety rules contributors and coding agents must follow.
