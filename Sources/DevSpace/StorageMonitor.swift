@@ -171,10 +171,12 @@ final class StorageMonitor: ObservableObject {
         scheduler.interval = 24 * 3600
         scheduler.tolerance = 2 * 3600
         scheduler.qualityOfService = .utility
-        scheduler.schedule { [weak self] completion in
+        // A Sendable weak box: Swift 6.1 (CI's Xcode 16) rejects sending a captured `weak self` var into MainActor.run.
+        let ref = WeakMonitor(self)
+        scheduler.schedule { completion in
             Task {
                 let result = await ScanService.standard(settings: MonitorSettings.load(from: .standard), runningBundleIDs: RunningApps.bundleIDs(), includeInsights: false).run()
-                await MainActor.run { self?.lastReclaimableBytes = StorageMonitor.reclaimable(result.items) }
+                await MainActor.run { ref.monitor?.lastReclaimableBytes = StorageMonitor.reclaimable(result.items) }
                 completion(.finished)
             }
         }
@@ -215,4 +217,10 @@ final class StorageMonitor: ObservableObject {
     func openNotificationSettings() {
         NSWorkspace.shared.open(NotificationService.settingsURL)
     }
+}
+
+/// Lets a background closure refer to the monitor without keeping it alive. Only read on the main actor.
+private final class WeakMonitor: @unchecked Sendable {
+    weak var monitor: StorageMonitor?
+    init(_ monitor: StorageMonitor) { self.monitor = monitor }
 }
