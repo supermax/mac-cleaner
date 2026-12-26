@@ -2,12 +2,12 @@ import Foundation
 import Testing
 @testable import DevSpaceCore
 
-@Test func downloadedFileAppearsInScan() async throws {
+@Test func childrenTargetListsEachItemInScan() async throws {
     let root = try Fixture.makeTree(["a.dmg": 1_000_000])
-    let target = CleanupTarget(id: "downloads", title: "Downloads", explanation: "x", relativePath: "", category: .downloads,
+    let target = CleanupTarget(id: "vms", title: "VMs", explanation: "x", relativePath: "", category: .virtualMachines,
                                defaultSelected: false, safety: .reviewRequired, absolutePath: root.path, expansion: .children)
     let result = await ScanService(baseTargets: { [target] }).run()
-    let item = try #require(result.items.first { $0.id == "downloads/a.dmg" })
+    let item = try #require(result.items.first { $0.id == "vms/a.dmg" })
     #expect(item.bytes >= 1_000_000)
     #expect(!result.items.contains { $0.target.url.resolvingSymlinksInPath().path == root.resolvingSymlinksInPath().path })
 }
@@ -47,4 +47,15 @@ import Testing
 @Test func volumeFilterAcceptsHomeAndRejectsMissing() {
     #expect(VolumeFilter.isOnBootVolume(FileManager.default.homeDirectoryForCurrentUser))
     #expect(VolumeFilter.isOnBootVolume(URL(fileURLWithPath: "/nonexistent-\(UUID().uuidString)")) == false)
+}
+
+@Test func downloadsMeasuredAsOneItem() async throws {
+    let root = try Fixture.makeTree(["a.dmg": 1_000_000, "sub/b.zip": 500_000])
+    var downloads = try #require(CleanupTarget.defaults.first { $0.id == "downloads" })
+    downloads.absolutePath = root.path
+    let target = downloads
+    let result = await ScanService(baseTargets: { [target] }).run()
+    #expect(result.items.map(\.id) == ["downloads"])
+    #expect((result.items.first?.bytes ?? 0) >= 1_500_000)
+    #expect(result.items.first?.target.isReportOnly == true)
 }

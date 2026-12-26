@@ -8,10 +8,12 @@ public enum SelectionReconciler {
     ///
     /// Callers must pass the selection as it is when the scan *completes*, not a copy
     /// captured when the scan started.
+    /// Report-only items are never selected.
     public static func reconcile(current: Set<String>, results: [ScannedTarget], isInitialScan: Bool) -> Set<String> {
+        let selectable = results.filter { !$0.target.isReportOnly }
         if isInitialScan {
-            return Set(results.filter { $0.target.defaultSelected }.map(\.id))
+            return Set(selectable.filter { $0.target.defaultSelected }.map(\.id))
         }
-        return current.intersection(results.map(\.id))
+        return current.intersection(selectable.map(\.id))
     }
 }

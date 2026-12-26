@@ -83,6 +83,8 @@ public struct CleanupTarget: Identifiable, Sendable {
     public var relatedBundleIDPrefixes: [String]
     /// Extra checks run when the confirmation opens. A list, so merging keeps every check.
     public var inUseChecks: [InUseCheck] = []
+    /// Shown with its size only. It can't be ticked and is never moved to Trash; review it in Finder.
+    public var isReportOnly: Bool = false
 
     public init(
         id: String,
@@ -180,7 +182,11 @@ public struct CleanupTarget: Identifiable, Sendable {
         .init(id: "parallels-vms", title: "Parallels Virtual Machines", explanation: "Complete Parallels VM bundles. Remove only machines you no longer need.", relativePath: "Parallels", category: .virtualMachines, defaultSelected: false, safety: .reviewRequired, expansion: .children),
         .init(id: "virtualbox-vms", title: "VirtualBox VMs", explanation: "Complete VirtualBox VM images. Remove only machines you no longer need.", relativePath: "VirtualBox VMs", category: .virtualMachines, defaultSelected: false, safety: .reviewRequired, expansion: .children),
         .init(id: "vmware-vms", title: "VMware Virtual Machines", explanation: "Complete VMware VM bundles. Remove only machines you no longer need.", relativePath: "Documents/Virtual Machines.localized", category: .virtualMachines, defaultSelected: false, safety: .reviewRequired, expansion: .children),
-        .init(id: "downloads", title: "Downloads", explanation: "An item in your Downloads folder. Downloads are never selected automatically; check before moving to Trash.", relativePath: "Downloads", category: .downloads, defaultSelected: false, safety: .reviewRequired, expansion: .children)
+        {
+            var downloads = CleanupTarget(id: "downloads", title: "Downloads", explanation: "Everything in your Downloads folder. Shown for its size only: DevSpace never moves it to Trash. Open it in Finder to review what you still need.", relativePath: "Downloads", category: .downloads, defaultSelected: false, safety: .reviewRequired)
+            downloads.isReportOnly = true
+            return downloads
+        }()
     ]
 
     /// Finds only known Unity/Xcode output inside the current user's temporary directory.

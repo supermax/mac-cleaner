@@ -148,7 +148,7 @@ Every scanner test uses it.
 - [ ] **Step 4:** Run `swift test`. Expected: PASS. Manual check: start "Scan again", untick an item while scanning, and confirm it stays unticked.
 - [ ] **Step 5:** Commit `fix: keep user selection across rescans, warn at zero free space, use newest nested change date`.
 
-### Task 3: Folder-contents targets (Downloads, VMs)
+### Task 3: Folder-contents targets (VMs) and Downloads as one size-only item
 
 **Files:**
 
@@ -172,6 +172,7 @@ Every scanner test uses it.
 - [ ] **Step 3:** Implement. Set `.children` on the four defaults. `CleanerViewModel` uses `ScanService`.
 - [ ] **Step 4:** Run `swift test`. Expected: PASS.
 - [ ] **Step 5:** Commit `fix: list Downloads and VM folder contents instead of recycling the folder`.
+- **Change after review (user, 2026-12-26):** Downloads is **not** expanded. It is one item showing the folder's total size, with `CleanupTarget.isReportOnly = true`: no checkbox, label "Size only", never selected (`SelectionReconciler` skips it), never moved to Trash, and left out of the "Found" and "Selected" totals. Reveal in Finder still works. VM folders keep `.children`. Later tasks: a large file or installer inside Downloads (Task 12) is still its own selectable item; `TargetSet` (Task 10) must treat a report-only ancestor as never selected.
 
 ### Task 4: Measurement accuracy, parallel scan, bundle-id app matching
 

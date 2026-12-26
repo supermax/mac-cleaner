@@ -24,10 +24,18 @@ private func folderTarget(_ url: URL, expansion: TargetExpansion) -> CleanupTarg
     #expect(whole.map(\.id) == ["downloads"])
 }
 
-@Test func downloadsAndVMFoldersExpandChildren() {
-    let ids: Set<String> = ["downloads", "parallels-vms", "virtualbox-vms", "vmware-vms"]
+@Test func vmFoldersExpandChildren() {
+    let ids: Set<String> = ["parallels-vms", "virtualbox-vms", "vmware-vms"]
     let found = CleanupTarget.defaults.filter { ids.contains($0.id) }
-    #expect(found.count == 4)
+    #expect(found.count == 3)
     #expect(found.allSatisfy { $0.expansion == .children })
     #expect(CleanupTarget.defaults.filter { !ids.contains($0.id) }.allSatisfy { $0.expansion == .whole })
+}
+
+@Test func downloadsIsOneReportOnlyItem() throws {
+    let downloads = try #require(CleanupTarget.defaults.first { $0.id == "downloads" })
+    #expect(downloads.expansion == .whole)
+    #expect(downloads.isReportOnly)
+    #expect(downloads.defaultSelected == false)
+    #expect(CleanupTarget.defaults.filter { $0.id != "downloads" }.allSatisfy { !$0.isReportOnly })
 }

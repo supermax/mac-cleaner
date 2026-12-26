@@ -18,10 +18,12 @@ final class CleanerViewModel: ObservableObject {
 
     init() { scan() }
 
-    var selectedBytes: Int64 { items.filter { selection.contains($0.id) }.reduce(0) { $0 + $1.bytes } }
-    var foundBytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
-    var selectedItems: [ScannedTarget] { items.filter { selection.contains($0.id) } }
-    var allItemsSelected: Bool { !items.isEmpty && selection.count == items.count }
+    /// Items that can be ticked and moved to Trash. Report-only items (Downloads) are shown but never moved.
+    var selectableItems: [ScannedTarget] { items.filter { !$0.target.isReportOnly } }
+    var selectedBytes: Int64 { selectedItems.reduce(0) { $0 + $1.bytes } }
+    var foundBytes: Int64 { selectableItems.reduce(0) { $0 + $1.bytes } }
+    var selectedItems: [ScannedTarget] { selectableItems.filter { selection.contains($0.id) } }
+    var allItemsSelected: Bool { !selectableItems.isEmpty && selection.count == selectableItems.count }
 
     /// Running related apps and open projects for the current selection, evaluated when asked
     /// (the confirmation dialog asks each time it opens), not when the scan ran.
@@ -35,7 +37,7 @@ final class CleanerViewModel: ObservableObject {
 
     func toggleAll() {
         if allItemsSelected { selection.removeAll() }
-        else { selection = Set(items.map(\.id)) }
+        else { selection = Set(selectableItems.map(\.id)) }
     }
 
     func scan() {

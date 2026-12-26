@@ -139,16 +139,23 @@ private struct CleanupRow: View {
     let onCopyPath: () -> Void
     var body: some View {
         HStack(spacing: 14) {
-            Toggle("", isOn: $isSelected)
-                .toggleStyle(.checkbox)
-                .labelsHidden()
-                .help(isSelected ? "Remove from cleanup selection" : "Add to cleanup selection")
+            if item.target.isReportOnly {
+                Image(systemName: "eye")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16)
+                    .help("Shown for its size only. Review it in Finder.")
+            } else {
+                Toggle("", isOn: $isSelected)
+                    .toggleStyle(.checkbox)
+                    .labelsHidden()
+                    .help(isSelected ? "Remove from cleanup selection" : "Add to cleanup selection")
+            }
             Image(systemName: item.target.category.icon).font(.title3).foregroundStyle(color(for: item.target.category)).frame(width: 30)
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.target.title).fontWeight(.semibold)
                 Text(item.target.explanation).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 HStack(spacing: 6) {
-                    Text(item.target.safety.label)
+                    Text(item.target.isReportOnly ? "Size only" : item.target.safety.label)
                         .font(.caption2.weight(.medium))
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(item.target.safety == .regenerable ? Color.green.opacity(0.15) : Color.orange.opacity(0.16), in: Capsule())

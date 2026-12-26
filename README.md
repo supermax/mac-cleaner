@@ -9,7 +9,8 @@ DevSpace is a local, native macOS cleanup app for game developers. It discovers 
 - Xcode derived data, device-support files, documentation caches, simulator data, archives, test results, and Unity iOS export artifacts.
 - Unity, Android/Gradle, Docker, JetBrains, VS Code, and browser caches.
 - npm, Yarn, pnpm, NuGet, CocoaPods, SwiftPM, Cargo, pip, Go, and Homebrew caches.
-- Optional Docker, virtual-machine, emulator, archive, and Downloads locations as **Review required** items.
+- Optional Docker, virtual-machine, emulator, and archive locations as **Review required** items.
+- The total size of your Downloads folder, shown for information only. DevSpace never moves Downloads to Trash; review it in Finder.
 
 Green **Regenerable cache** items are safe to remove after closing their owning apps; the only cost is re-download or rebuild time. Orange **Review required** items can contain important state and are never selected automatically.
 
