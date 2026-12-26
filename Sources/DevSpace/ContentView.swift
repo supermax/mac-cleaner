@@ -28,25 +28,26 @@ struct ContentView: View {
             } else if model.items.isEmpty {
                 ContentUnavailableView("Nothing to clean here", systemImage: "checkmark.circle", description: Text("The developer cache locations DevSpace checks are empty."))
             } else {
+                filterBar
+                Divider()
                 List {
-                    if !model.insights.isEmpty {
+                    if !model.insights.isEmpty, !model.filter.isActive {
                         InsightsSection(insights: model.insights, copy: model.copyToPasteboard)
                     }
-                    ForEach(model.items) { item in
-                        CleanupRow(
-                            item: item,
-                            includedIn: model.includingItem(for: item),
-                            isSelected: Binding(
-                                get: { model.selection.contains(item.id) },
-                                set: { selected in
-                                    if selected { model.selection.insert(item.id) }
-                                    else { model.selection.remove(item.id) }
-                                }
-                            ),
-                            onReveal: { model.reveal(item) },
-                            onRevealAncestor: { ancestor in model.reveal(ancestor) },
-                            onCopyPath: { model.copyPath(item) }
-                        )
+                    if model.groups.isEmpty {
+                        Text("No items match the filter.").foregroundStyle(.secondary)
+                    }
+                    ForEach(model.groups) { group in
+                        Section(isExpanded: Binding(
+                            get: { !model.collapsedGroups.contains(group.id) },
+                            set: { expanded in
+                                if expanded { model.collapsedGroups.remove(group.id) } else { model.collapsedGroups.insert(group.id) }
+                            }
+                        )) {
+                            ForEach(group.items) { item in row(item) }
+                        } header: {
+                            groupHeader(group)
+                        }
                     }
                 }
                 .listStyle(.inset(alternatesRowBackgrounds: true))
@@ -72,6 +73,70 @@ struct ContentView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.cleanupResult)
+        }
+    }
+
+    private func row(_ item: ScannedTarget) -> some View {
+        CleanupRow(
+            item: item,
+            includedIn: model.includingItem(for: item),
+            isSelected: Binding(
+                get: { model.selection.contains(item.id) },
+                set: { selected in
+                    if selected { model.selection.insert(item.id) }
+                    else { model.selection.remove(item.id) }
+                }
+            ),
+            onReveal: { model.reveal(item) },
+            onRevealAncestor: { ancestor in model.reveal(ancestor) },
+            onCopyPath: { model.copyPath(item) }
+        )
+    }
+
+    /// Group by, safety filter, "Selected only" and a text search. They change only what is shown.
+    private var filterBar: some View {
+        HStack(spacing: 12) {
+            Picker("Group by", selection: $model.groupBy) {
+                ForEach(GroupBy.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .fixedSize()
+            Picker("Show", selection: $model.filter.safety) {
+                ForEach(SafetyFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .fixedSize()
+            Toggle("Selected only", isOn: $model.filter.selectedOnly)
+            Spacer()
+            HStack(spacing: 4) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Filter by name or path", text: $model.filter.text).textFieldStyle(.plain).frame(width: 200)
+                if !model.filter.text.isEmpty {
+                    Button { model.filter.text = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.borderless).foregroundStyle(.secondary).help("Clear filter")
+                }
+            }
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .controlBackgroundColor)))
+            if model.filter.isActive {
+                Text("\(model.visibleCount) of \(model.items.count)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                Button("Clear") { model.filter = ItemFilter() }.controlSize(.small)
+            }
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 22).padding(.vertical, 8)
+    }
+
+    private func groupHeader(_ group: ItemGroup) -> some View {
+        HStack(spacing: 6) {
+            if let icon = group.icon { Image(systemName: icon) }
+            Text(group.title).font(.headline)
+            Text("\(group.items.count) item\(group.items.count == 1 ? "" : "s")").foregroundStyle(.secondary)
+            Spacer()
+            Text(CleanerViewModel.formatter.string(fromByteCount: group.bytes)).monospacedDigit().foregroundStyle(.secondary)
+            if group.items.contains(where: { !$0.target.isReportOnly }) {
+                Button(model.isGroupSelected(group) ? "Deselect" : "Select") { model.toggleGroup(group) }
+                    .buttonStyle(.borderless).controlSize(.small)
+                    .disabled(model.isScanning)
+            }
         }
     }
 

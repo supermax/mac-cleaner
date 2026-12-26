@@ -30,7 +30,34 @@ final class CleanerViewModel: ObservableObject {
     var selectedIsApproximate: Bool { TargetSet.totalIsApproximate(TargetSet.effective(selectedItems)) }
     static let approximateHelp = "May be over-counted: too many hard-linked files to check."
     var selectedItems: [ScannedTarget] { selectableItems.filter { selection.contains($0.id) } }
-    var allItemsSelected: Bool { !selectableItems.isEmpty && selection.count == selectableItems.count }
+    /// How the list is grouped. Category by default; remembered between launches.
+    @Published var groupBy: GroupBy = GroupBy(rawValue: UserDefaults.standard.string(forKey: "groupBy") ?? "") ?? .category {
+        didSet { UserDefaults.standard.set(groupBy.rawValue, forKey: "groupBy") }
+    }
+    @Published var filter = ItemFilter()
+    /// Groups the user has collapsed, by group id.
+    @Published var collapsedGroups: Set<String> = []
+
+    var groups: [ItemGroup] { ItemGrouping.groups(items, by: groupBy, filter: filter, selection: selection) }
+    /// Items shown under the current filter that can be ticked.
+    var visibleSelectableItems: [ScannedTarget] { groups.flatMap(\.items).filter { !$0.target.isReportOnly } }
+    var visibleCount: Int { groups.reduce(0) { $0 + $1.items.count } }
+
+    /// Select all / Deselect all act on the items shown, so a filter narrows them.
+    var allItemsSelected: Bool {
+        let visible = visibleSelectableItems
+        return !visible.isEmpty && visible.allSatisfy { selection.contains($0.id) }
+    }
+
+    func isGroupSelected(_ group: ItemGroup) -> Bool {
+        let selectable = group.items.filter { !$0.target.isReportOnly }
+        return !selectable.isEmpty && selectable.allSatisfy { selection.contains($0.id) }
+    }
+
+    func toggleGroup(_ group: ItemGroup) {
+        let ids = group.items.filter { !$0.target.isReportOnly }.map(\.id)
+        if isGroupSelected(group) { selection.subtract(ids) } else { selection.formUnion(ids) }
+    }
 
     /// The selected item that already includes each row, by row id (its row shows "Included in …").
     /// Worked out once per change of items or selection, not once per row per redraw.
@@ -72,8 +99,8 @@ final class CleanerViewModel: ObservableObject {
     }
 
     func toggleAll() {
-        if allItemsSelected { selection.removeAll() }
-        else { selection = Set(selectableItems.map(\.id)) }
+        let ids = visibleSelectableItems.map(\.id)
+        if allItemsSelected { selection.subtract(ids) } else { selection.formUnion(ids) }
     }
 
     func scan() {

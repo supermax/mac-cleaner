@@ -41,7 +41,7 @@ private struct MenuBarLabel: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Image(systemName: MenuBarView.icon(monitor.pressure?.level))
+        Image(nsImage: MenuBarIcon.image(for: monitor.pressure?.level))
             .onAppear { appDelegate.showMainWindow = { openWindow(id: "main") } }
     }
 }

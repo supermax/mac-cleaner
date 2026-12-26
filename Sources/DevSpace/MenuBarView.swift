@@ -58,12 +58,4 @@ struct MenuBarView: View {
         case .urgent: "Storage almost full"
         }
     }
-
-    static func icon(_ level: StoragePressure.Level?) -> String {
-        switch level {
-        case .urgent: "exclamationmark.octagon.fill"
-        case .warning: "exclamationmark.triangle.fill"
-        default: "internaldrive"
-        }
-    }
 }

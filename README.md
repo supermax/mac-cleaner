@@ -19,6 +19,8 @@ DevSpace is a local, native macOS cleanup app for game developers. It discovers 
   - **Remove Download** keeps the file in the cloud and frees its space on this Mac; it downloads again when you open it. It's offered only for files confirmed uploaded, and for folders where every downloaded file is confirmed uploaded. Each file is re-checked right before its download is removed. This is the only action that doesn't use the Trash.
   - A Google Drive folder with a date in its name (left from an earlier sign-in) is listed as "possibly old". It's offered under Cleanup, as **Review required**, only when nothing in it has cloud metadata.
 
+The list is grouped by category, largest first. You can group by safety or not at all, show only regenerable or review-required items, show only ticked items, and filter by name or path. Click a group's header to collapse it, or **Select** to tick everything in it. **Select all** acts on the items shown.
+
 Green **Regenerable cache** items are safe to remove after closing their owning apps; the only cost is re-download or rebuild time. Orange **Review required** items can contain important state and are never selected automatically.
 
 ## Menu bar and low-storage alerts
