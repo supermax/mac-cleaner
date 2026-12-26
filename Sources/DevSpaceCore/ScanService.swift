@@ -16,28 +16,53 @@ public struct ScanService: Sendable {
     public let thresholds: StorageThresholds
     private let baseTargets: @Sendable () -> [CleanupTarget]
     private let extraSources: [@Sendable () -> [CleanupTarget]]
+    private let isOnBootVolume: @Sendable (URL) -> Bool
+
+    /// Most measurements running at once.
+    static let concurrency = 4
 
     public init(
         thresholds: StorageThresholds = .init(),
         baseTargets: @escaping @Sendable () -> [CleanupTarget] = { CleanupTarget.defaults + CleanupTarget.temporaryBuildArtifacts() },
-        extraSources: [@Sendable () -> [CleanupTarget]] = []
+        extraSources: [@Sendable () -> [CleanupTarget]] = [],
+        isOnBootVolume: @escaping @Sendable (URL) -> Bool = VolumeFilter.isOnBootVolume
     ) {
+        self.isOnBootVolume = isOnBootVolume
         self.thresholds = thresholds
         self.baseTargets = baseTargets
         self.extraSources = extraSources
     }
 
     public func run() async -> ScanResult {
-        let targets = (baseTargets() + extraSources.flatMap { $0() }).flatMap { $0.expanded() }
-        let items = targets.compactMap { target -> ScannedTarget? in
-            let measurement = DiskScanner.measure(of: target.url)
-            guard measurement.bytes > 0 else { return nil }
-            var target = target
-            // A partly unreadable item may be newer or larger than it looks: never tick it for the user.
-            if !measurement.isComplete { target.defaultSelected = false }
-            return ScannedTarget(target: target, bytes: measurement.bytes, lastModified: measurement.lastModified, isComplete: measurement.isComplete)
+        let targets = (baseTargets() + extraSources.flatMap { $0() })
+            .flatMap { $0.expanded() }
+            // Final guard: nothing off the internal boot volume is ever offered.
+            .filter { isOnBootVolume($0.url) }
+        let measured = await withTaskGroup(of: ScannedTarget?.self) { group in
+            var results: [ScannedTarget] = []
+            var next = targets.makeIterator()
+            func addNext() -> Bool {
+                guard let target = next.next() else { return false }
+                group.addTask { Self.measure(target) }
+                return true
+            }
+            for _ in 0..<Self.concurrency { _ = addNext() }
+            while let result = await group.next() {
+                if let result { results.append(result) }
+                _ = addNext()
+            }
+            return results
         }
-        .sorted { $0.bytes > $1.bytes }
+        let items = measured.sorted { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.id < $1.id }
         return ScanResult(items: items, pressure: DiskScanner.storagePressure(thresholds: thresholds), insights: [])
+    }
+
+    private static func measure(_ target: CleanupTarget) -> ScannedTarget? {
+        let measurement = DiskScanner.measure(of: target.url)
+        guard measurement.bytes > 0 else { return nil }
+        var target = target
+        // A partly unreadable item may be newer or larger than it looks: never tick it for the user.
+        if !measurement.isComplete { target.defaultSelected = false }
+        return ScannedTarget(target: target, measurement: measurement)
     }
 }

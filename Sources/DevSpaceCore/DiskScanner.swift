@@ -1,21 +1,47 @@
 import Foundation
 
+/// Identifies a file on disk independent of its path, so hard links can be counted once.
+public struct InodeKey: Hashable, Sendable {
+    public let device: Int32
+    public let inode: UInt64
+
+    public init(device: Int32, inode: UInt64) {
+        self.device = device
+        self.inode = inode
+    }
+}
+
 public struct DiskMeasurement: Sendable {
     public let bytes: Int64
     /// The newest modification date of the item and everything inside it.
     public let lastModified: Date?
     /// False when part of the item couldn't be read, so `bytes` and `lastModified` may be off.
     public let isComplete: Bool
+    /// Hard-linked files (`st_nlink > 1`) and their allocated sizes, for de-duplicating across items.
+    public let sharedInodes: [InodeKey: Int64]
+    public let sharedInodesTruncated: Bool
 
-    public init(bytes: Int64, lastModified: Date?, isComplete: Bool = true) {
+    public init(bytes: Int64, lastModified: Date?, isComplete: Bool = true,
+                sharedInodes: [InodeKey: Int64] = [:], sharedInodesTruncated: Bool = false) {
         self.bytes = bytes
         self.lastModified = lastModified
         self.isComplete = isComplete
+        self.sharedInodes = sharedInodes
+        self.sharedInodesTruncated = sharedInodesTruncated
     }
 }
 
 public enum DiskScanner {
     private final class ErrorFlag { var failed = false }
+
+    /// Most hard-linked files recorded per item before giving up and marking the item truncated.
+    public static let sharedInodeLimit = 100_000
+
+    private static func linkInfo(_ url: URL) -> (key: InodeKey, links: UInt16)? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return nil }
+        return (InodeKey(device: info.st_dev, inode: info.st_ino), info.st_nlink)
+    }
 
     public static func measure(of url: URL) -> DiskMeasurement {
         let manager = FileManager.default
@@ -31,26 +57,42 @@ public enum DiskScanner {
             guard let values = try? url.resourceValues(forKeys: keys) else {
                 return DiskMeasurement(bytes: 0, lastModified: attributes[.modificationDate] as? Date, isComplete: false)
             }
-            return DiskMeasurement(bytes: Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0), lastModified: values.contentModificationDate)
+            let size = Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0)
+            var shared: [InodeKey: Int64] = [:]
+            if let link = linkInfo(url), link.links > 1 { shared[link.key] = size }
+            return DiskMeasurement(bytes: size, lastModified: values.contentModificationDate, sharedInodes: shared)
         }
 
         var newest = attributes[.modificationDate] as? Date
         let flag = ErrorFlag()
+        // Hidden files are included: caches such as ~/.npm keep most of their data in dot folders.
         guard let recursive = manager.enumerator(
             at: url,
             includingPropertiesForKeys: Array(keys),
-            options: [.skipsHiddenFiles],
+            options: [],
             errorHandler: { _, _ in flag.failed = true; return true }
         ) else {
             return DiskMeasurement(bytes: 0, lastModified: newest, isComplete: false)
         }
         var total: Int64 = 0
+        var seen = Set<InodeKey>()
+        var shared: [InodeKey: Int64] = [:]
+        var truncated = false
         while let entry = recursive.nextObject() as? URL {
             guard let values = try? entry.resourceValues(forKeys: keys) else { flag.failed = true; continue }
             if let date = values.contentModificationDate, newest.map({ date > $0 }) ?? true { newest = date }
-            if values.isRegularFile == true { total += Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0) }
+            guard values.isRegularFile == true else { continue }
+            // APFS clones share blocks but are separate files, so each clone is still counted in full.
+            let size = Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0)
+            if let link = linkInfo(entry), link.links > 1 {
+                // A hard-linked file is counted once per item.
+                guard seen.insert(link.key).inserted else { continue }
+                if shared.count < sharedInodeLimit { shared[link.key] = size } else { truncated = true }
+            }
+            total += size
         }
-        return DiskMeasurement(bytes: total, lastModified: newest, isComplete: !flag.failed)
+        return DiskMeasurement(bytes: total, lastModified: newest, isComplete: !flag.failed,
+                               sharedInodes: shared, sharedInodesTruncated: truncated)
     }
 
     public static func storagePressure(thresholds: StorageThresholds = StorageThresholds()) -> StoragePressure? {

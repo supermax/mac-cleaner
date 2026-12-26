@@ -22,37 +22,14 @@ final class CleanerViewModel: ObservableObject {
     var selectedItems: [ScannedTarget] { items.filter { selection.contains($0.id) } }
     var allItemsSelected: Bool { !items.isEmpty && selection.count == items.count }
 
+    /// Running related apps and open projects for the current selection, evaluated when asked
+    /// (the confirmation dialog asks each time it opens), not when the scan ran.
     var openRelevantApps: [String] {
-        let selectedCategories = Set(selectedItems.map(\.target.category))
-        let knownApps: [(CleanupCategory, String, [String])] = [
-            (.xcode, "Xcode", ["xcode"]),
-            (.simulators, "Simulator", ["simulator"]),
-            (.unity, "Unity", ["unity"]),
-            (.android, "Android Studio", ["android studio", "androidstudio"]),
-            (.browsers, "Google Chrome", ["google chrome", "chrome"]),
-            (.browsers, "Safari", ["safari"]),
-            (.ide, "VS Code", ["visual studio code", "vscode"]),
-            (.ide, "JetBrains IDE", ["jetbrains", "intellij", "rider", "pycharm", "webstorm", "clion"]),
-            (.aiAgents, "Codex", ["com.openai.codex", "codex"]),
-            (.aiAgents, "ChatGPT", ["chatgpt", "com.openai.chat"]),
-            (.aiAgents, "Claude", ["claude", "anthropic"]),
-            (.aiAgents, "Orca", ["orca", "stablyai"]),
-            (.aiAgents, "Cursor", ["cursor"]),
-            (.containers, "Docker Desktop", ["docker"]),
-            (.virtualMachines, "Parallels Desktop", ["parallels"]),
-            (.virtualMachines, "VirtualBox", ["virtualbox"]),
-            (.virtualMachines, "VMware Fusion", ["vmware"])
-        ]
-        let runningNames = NSWorkspace.shared.runningApplications.compactMap { app -> String? in
-            let name = (app.localizedName ?? "") + " " + (app.bundleIdentifier ?? "")
-            return name.lowercased()
+        let running = NSWorkspace.shared.runningApplications.compactMap { app -> RunningApp? in
+            guard let bundleID = app.bundleIdentifier else { return nil }
+            return RunningApp(bundleID: bundleID, name: app.localizedName)
         }
-        return knownApps.compactMap { category, displayName, hints in
-            guard selectedCategories.contains(category) else { return nil }
-            return runningNames.contains { runningName in hints.contains { runningName.contains($0) } } ? displayName : nil
-        }
-        .removingDuplicates()
-        .sorted()
+        return RunningAppMatcher.warnings(for: selectedItems.map(\.target), running: running)
     }
 
     func toggleAll() {
@@ -113,11 +90,4 @@ final class CleanerViewModel: ObservableObject {
         let formatter = ByteCountFormatter(); formatter.allowedUnits = [.useGB, .useMB, .useKB]; formatter.countStyle = .file
         return formatter
     }()
-}
-
-extension Array where Element: Hashable {
-    func removingDuplicates() -> [Element] {
-        var seen = Set<Element>()
-        return filter { seen.insert($0).inserted }
-    }
 }

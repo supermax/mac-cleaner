@@ -34,3 +34,25 @@ import Testing
     defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
     #expect(DiskScanner.measure(of: root.appending(path: "dir")).isComplete == false)
 }
+
+@Test func measureIncludesHiddenFiles() throws {
+    let root = try Fixture.makeTree(["dir/.hidden/big.bin": 1_000_000])
+    #expect(DiskScanner.measure(of: root.appending(path: "dir")).bytes >= 1_000_000)
+}
+
+@Test func measureCountsHardLinkOnce() throws {
+    let root = try Fixture.makeTree(["dir/a.bin": 1_000_000])
+    try FileManager.default.linkItem(at: root.appending(path: "dir/a.bin"), to: root.appending(path: "dir/b.bin"))
+    let bytes = DiskScanner.measure(of: root.appending(path: "dir")).bytes
+    #expect(bytes >= 1_000_000)
+    #expect(bytes < 2_000_000)
+}
+
+@Test func measureRecordsSharedInodes() throws {
+    let root = try Fixture.makeTree(["dir/a.bin": 1_000_000, "dir/solo.bin": 1_000])
+    try FileManager.default.linkItem(at: root.appending(path: "dir/a.bin"), to: root.appending(path: "outside.bin"))
+    let m = DiskScanner.measure(of: root.appending(path: "dir"))
+    #expect(m.sharedInodes.count == 1)
+    #expect((m.sharedInodes.values.first ?? 0) >= 1_000_000)
+    #expect(m.sharedInodesTruncated == false)
+}

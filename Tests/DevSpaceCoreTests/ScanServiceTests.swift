@@ -33,3 +33,18 @@ import Testing
     let result = await ScanService(baseTargets: { targets }).run()
     #expect(result.items.map(\.id) == ["big", "small"])
 }
+
+@Test func scanServiceDropsOtherVolumeTargets() async throws {
+    let root = try Fixture.makeTree(["keep/x": 10_000])
+    let keep = CleanupTarget(id: "keep", title: "k", explanation: "", relativePath: "", category: .packages, defaultSelected: true, safety: .regenerable, absolutePath: root.appending(path: "keep").path)
+    let extOnVolume = CleanupTarget(id: "ext2", title: "e", explanation: "", relativePath: "", category: .packages, defaultSelected: true, safety: .regenerable, absolutePath: "/Volumes/Ext/x")
+    let result = await ScanService(baseTargets: { [keep, extOnVolume] }, isOnBootVolume: { $0.path.hasPrefix("/Volumes/") == false }).run()
+    #expect(result.items.map(\.id) == ["keep"])
+    let none = await ScanService(baseTargets: { [keep] }, isOnBootVolume: { _ in false }).run()
+    #expect(none.items.isEmpty)
+}
+
+@Test func volumeFilterAcceptsHomeAndRejectsMissing() {
+    #expect(VolumeFilter.isOnBootVolume(FileManager.default.homeDirectoryForCurrentUser))
+    #expect(VolumeFilter.isOnBootVolume(URL(fileURLWithPath: "/nonexistent-\(UUID().uuidString)")) == false)
+}

@@ -157,9 +157,18 @@ private struct CleanupRow: View {
             }
             Spacer()
             Text(CleanerViewModel.formatter.string(fromByteCount: item.bytes)).font(.headline.monospacedDigit())
+                .help(sizeHelp)
         }
         .padding(.vertical, 6)
     }
+    private var sizeHelp: String {
+        var text = "Space used on disk. Hard-linked files are counted once; APFS clones are counted in full for each copy."
+        if item.sharedBytes > 0 {
+            text += " Includes \(CleanerViewModel.formatter.string(fromByteCount: item.sharedBytes)) of hard-linked files. Trash frees that space only when no other link to them remains."
+        }
+        return text
+    }
+
     private func color(for category: CleanupCategory) -> Color {
         switch category {
         case .xcode: .blue

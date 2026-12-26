@@ -79,6 +79,10 @@ public struct CleanupTarget: Identifiable, Sendable {
     public var safety: CleanupSafety
     public var absolutePath: String?
     public var expansion: TargetExpansion
+    /// Bundle-id prefixes of apps that should be quit before this target is moved.
+    public var relatedBundleIDPrefixes: [String]
+    /// Extra checks run when the confirmation opens. A list, so merging keeps every check.
+    public var inUseChecks: [InUseCheck] = []
 
     public init(
         id: String,
@@ -100,6 +104,7 @@ public struct CleanupTarget: Identifiable, Sendable {
         self.safety = safety
         self.absolutePath = absolutePath
         self.expansion = expansion
+        self.relatedBundleIDPrefixes = RunningAppMatcher.prefixes(for: category)
     }
 
     /// For `.children`, one unselected target per direct child (hidden files and `.localized` skipped).
@@ -120,7 +125,15 @@ public struct CleanupTarget: Identifiable, Sendable {
                     defaultSelected: false,
                     safety: safety,
                     absolutePath: child.path)
+                .withChecks(from: self)
             }
+    }
+
+    private func withChecks(from parent: CleanupTarget) -> CleanupTarget {
+        var copy = self
+        copy.relatedBundleIDPrefixes = parent.relatedBundleIDPrefixes
+        copy.inUseChecks = parent.inUseChecks
+        return copy
     }
 
     public var url: URL {
@@ -222,12 +235,27 @@ public struct ScannedTarget: Identifiable, Sendable {
     public let lastModified: Date?
     /// False when part of the item couldn't be read. Such items are never preselected.
     public var isComplete: Bool
+    /// Hard-linked files inside this item (`st_nlink > 1`) and their allocated sizes.
+    public var sharedInodes: [InodeKey: Int64]
+    /// True when there were too many hard-linked files to record them all.
+    public var sharedInodesTruncated: Bool
     public var id: String { target.id }
 
-    public init(target: CleanupTarget, bytes: Int64, lastModified: Date?, isComplete: Bool = true) {
+    public init(target: CleanupTarget, bytes: Int64, lastModified: Date?, isComplete: Bool = true,
+                sharedInodes: [InodeKey: Int64] = [:], sharedInodesTruncated: Bool = false) {
         self.target = target
         self.bytes = bytes
         self.lastModified = lastModified
         self.isComplete = isComplete
+        self.sharedInodes = sharedInodes
+        self.sharedInodesTruncated = sharedInodesTruncated
     }
+
+    public init(target: CleanupTarget, measurement: DiskMeasurement) {
+        self.init(target: target, bytes: measurement.bytes, lastModified: measurement.lastModified, isComplete: measurement.isComplete,
+                  sharedInodes: measurement.sharedInodes, sharedInodesTruncated: measurement.sharedInodesTruncated)
+    }
+
+    /// Bytes of hard-linked files: Trash frees these only when no other link remains.
+    public var sharedBytes: Int64 { sharedInodes.values.reduce(0, +) }
 }
