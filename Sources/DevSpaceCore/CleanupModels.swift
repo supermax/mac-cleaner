@@ -188,11 +188,14 @@ public struct ScannedTarget: Identifiable, Sendable {
     public let target: CleanupTarget
     public let bytes: Int64
     public let lastModified: Date?
+    /// False when part of the item couldn't be read. Such items are never preselected.
+    public var isComplete: Bool
     public var id: String { target.id }
 
-    public init(target: CleanupTarget, bytes: Int64, lastModified: Date?) {
+    public init(target: CleanupTarget, bytes: Int64, lastModified: Date?, isComplete: Bool = true) {
         self.target = target
         self.bytes = bytes
         self.lastModified = lastModified
+        self.isComplete = isComplete
     }
 }

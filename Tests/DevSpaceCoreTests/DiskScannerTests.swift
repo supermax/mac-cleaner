@@ -1,0 +1,36 @@
+import Foundation
+import Testing
+@testable import DevSpaceCore
+
+@Test func measuresSingleFile() throws {
+    let root = try Fixture.makeTree(["big.bin": 1_000_000])
+    let m = DiskScanner.measure(of: root.appending(path: "big.bin"))
+    #expect(m.bytes >= 1_000_000)
+    #expect(m.lastModified != nil)
+}
+
+@Test func symlinkRootNotFollowed() throws {
+    let root = try Fixture.makeTree(["real/big.bin": 1_000_000])
+    let link = root.appending(path: "link")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root.appending(path: "real"))
+    #expect(DiskScanner.measure(of: link).bytes == 0)
+}
+
+@Test func lastModifiedUsesNewestDescendant() throws {
+    let root = try Fixture.makeTree(["dir/sub/new.txt": 10])
+    let dir = root.appending(path: "dir")
+    try Fixture.touch(dir.appending(path: "sub"), daysAgo: 100)
+    try Fixture.touch(dir, daysAgo: 100)
+    let m = DiskScanner.measure(of: dir)
+    let last = try #require(m.lastModified)
+    #expect(abs(last.timeIntervalSinceNow) < 60)
+}
+
+@Test func unreadableSubfolderMarksIncomplete() throws {
+    let root = try Fixture.makeTree(["dir/ok.txt": 10, "dir/locked/secret.txt": 10])
+    let locked = root.appending(path: "dir/locked")
+    #expect(DiskScanner.measure(of: root.appending(path: "dir")).isComplete)
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+    #expect(DiskScanner.measure(of: root.appending(path: "dir")).isComplete == false)
+}

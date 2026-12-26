@@ -31,4 +31,13 @@ public struct StoragePressure: Sendable {
     }
 
     public var level: Level { thresholds.level(forAvailable: availableBytes) }
+
+    /// Builds a pressure reading from raw volume values.
+    /// Returns nil only when the total is missing or not positive, or when both available values are missing.
+    /// Zero available is a valid reading and is urgent.
+    public static func make(importantAvailable: Int64?, available: Int?, total: Int?, thresholds: StorageThresholds) -> StoragePressure? {
+        guard let total, total > 0 else { return nil }
+        guard let free = importantAvailable ?? available.map(Int64.init) else { return nil }
+        return StoragePressure(availableBytes: max(0, free), totalBytes: Int64(total), thresholds: thresholds)
+    }
 }
