@@ -8,10 +8,11 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("Alerts") {
-                Stepper(value: gigabytes(\.thresholds.warningBytes), in: 5...400, step: 5) {
+                // Bounded against each other, so a click can never produce urgent ≥ warning.
+                Stepper(value: gigabytes(\.thresholds.warningBytes), in: max(5, gigabytes(\.thresholds.urgentBytes).wrappedValue + 1)...400, step: 5) {
                     Text("Warn below \(gigabytes(\.thresholds.warningBytes).wrappedValue) GB free")
                 }
-                Stepper(value: gigabytes(\.thresholds.urgentBytes), in: 1...400, step: 1) {
+                Stepper(value: gigabytes(\.thresholds.urgentBytes), in: 1...max(1, gigabytes(\.thresholds.warningBytes).wrappedValue - 1), step: 1) {
                     Text("Urgent below \(gigabytes(\.thresholds.urgentBytes).wrappedValue) GB free")
                 }
                 Stepper(value: gigabytes(\.thresholds.recoveryMarginBytes), in: 1...50, step: 1) {

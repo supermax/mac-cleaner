@@ -156,9 +156,23 @@ private func item(_ t: CleanupTarget, bytes: Int64 = 1, shared: [InodeKey: Int64
     #expect(InUseProbe.shouldProbe(target("cache", "/a/DerivedData")) == false)
 }
 
-@Test func probeSkipsProjectArtifactsAndApps() {
-    #expect(InUseProbe.shouldProbe(target("builds", "/p/Game/Builds", safety: .reviewRequired, category: .projects)) == false)
+// PR #2: review-required project output (dist, Builds) can hold a whole Unity project, so it's probed;
+// app bundles, Xcode archives and simulator data have known contents and aren't.
+@Test func probePolicyByKnownContents() {
+    #expect(InUseProbe.shouldProbe(target("builds", "/p/Game/Builds", safety: .reviewRequired, category: .projects)) == true)
+    #expect(InUseProbe.shouldProbe(target("lib", "/p/Game/Library", category: .projects)) == false)
     #expect(InUseProbe.shouldProbe(target("app", "/Applications/Old.app", safety: .reviewRequired, category: .apps)) == false)
+    #expect(InUseProbe.shouldProbe(target("arch", "/u/Archives", safety: .reviewRequired, category: .xcode)) == false)
+    #expect(InUseProbe.shouldProbe(target("sim", "/u/CoreSimulator", safety: .reviewRequired, category: .simulators)) == false)
+}
+
+// PR #2: a folder at the depth limit that can't be listed isn't "empty".
+@Test func probeUnlistableFolderAtDepthLimitReportsIncomplete() throws {
+    let root = try Fixture.makeTree(["Pack/locked/x.txt": 1])
+    let pack = root.appending(path: "Pack"), locked = pack.appending(path: "locked")
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+    #expect(InUseProbe.openUnityProjects(under: [pack], maxDepth: 1, isOnBootVolume: { _ in true }).incomplete == [pack])
 }
 
 @Test func probeChecksReviewRequiredFolders() {

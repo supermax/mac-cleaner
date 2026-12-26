@@ -5,7 +5,19 @@ import DevSpaceCore
 @MainActor
 final class CleanerViewModel: ObservableObject {
     @Published var items: [ScannedTarget] = [] { didSet { updateIncludedIn() } }
-    @Published var selection: Set<String> = [] { didSet { updateIncludedIn() } }
+    @Published var selection: Set<String> = [] {
+        didSet {
+            // Every tick or untick by the user is remembered, so a rescan keeps it; a scan's own update isn't.
+            if !applyingScan {
+                for id in selection.subtracting(oldValue) { userChoices[id] = true }
+                for id in oldValue.subtracting(selection) { userChoices[id] = false }
+            }
+            updateIncludedIn()
+        }
+    }
+    /// The user's explicit choices by item id. Items without one follow their default after each scan.
+    private var userChoices: [String: Bool] = [:]
+    private var applyingScan = false
     @Published var isScanning = false
     @Published var status = "Ready to scan your developer caches."
     @Published var showingConfirmation = false
@@ -16,7 +28,6 @@ final class CleanerViewModel: ObservableObject {
     @Published var trashSize: TrashSize?
     /// Report-only findings (simulator runtimes, a large Trash). DevSpace never runs their commands.
     @Published var insights: [Insight] = []
-    private var hasCompletedInitialScan = false
     /// Increases with each scan, so an older scan finishing late can't overwrite a newer one.
     private var scanGeneration = 0
 
@@ -119,11 +130,12 @@ final class CleanerViewModel: ObservableObject {
                 guard generation == self.scanGeneration else { return }
                 self.items = results
                 // Read the selection now, at completion, so changes made during the scan are kept.
-                self.selection = SelectionReconciler.reconcile(current: self.selection, results: results, isInitialScan: !self.hasCompletedInitialScan)
+                self.applyingScan = true
+                self.selection = SelectionReconciler.reconcile(userChoices: self.userChoices, results: results)
+                self.applyingScan = false
                 self.storagePressure = pressure
                 self.trashSize = trash
                 self.insights = insights
-                self.hasCompletedInitialScan = true
                 self.isScanning = false
                 self.status = results.isEmpty ? "No known cleanup locations contain files." : "Found \(self.foundIsApproximate ? "about " : "")\(Self.formatter.string(fromByteCount: self.foundBytes)). Review the selections before cleaning."
             }
@@ -142,6 +154,8 @@ final class CleanerViewModel: ObservableObject {
                 let reportedPaths = recycledURLs.keys.map(\.path)
                 let movedPaths = Set(reportedPaths.isEmpty && error == nil ? urls.map(\.path) : reportedPaths)
                 let movedItems = selected.filter { movedPaths.contains($0.target.url.path) }
+                // A moved item that comes back later (a cache rebuilt) starts from its default again.
+                for item in movedItems { self.userChoices[item.id] = nil }
                 let movedBytes = movedItems.reduce(0) { $0 + $1.bytes }
                 let movedCount = movedItems.count
                 if movedCount == urls.count {

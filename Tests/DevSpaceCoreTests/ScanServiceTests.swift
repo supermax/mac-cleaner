@@ -122,3 +122,17 @@ private final class Counter: @unchecked Sendable {
     func increment() { lock.withLock { count += 1 } }
     var value: Int { lock.withLock { count } }
 }
+
+// PR #2: the size floor applies only to complete measurements.
+@Test func incompleteItemKeptDespiteSizeFloor() async throws {
+    let root = try Fixture.makeTree(["app/locked/a.bin": 1_000])
+    let locked = root.appending(path: "app/locked")
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+    var t = CleanupTarget(id: "app", title: "app", explanation: "", relativePath: "", category: .apps,
+                          defaultSelected: false, safety: .reviewRequired, absolutePath: root.appending(path: "app").path)
+    t.minimumBytes = 100_000_000
+    let targets = [t]
+    let result = await ScanService(baseTargets: { targets }, isOnBootVolume: { _ in true }).run()
+    #expect(result.items.map(\.id) == ["app"])
+}

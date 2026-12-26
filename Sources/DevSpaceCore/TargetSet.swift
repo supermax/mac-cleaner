@@ -141,11 +141,15 @@ public struct ProbeResult: Sendable, Equatable {
 public enum InUseProbe {
     private final class Flag { var failed = false }
 
-    /// Whether to look inside `target` for open Unity projects before moving it. Only folders whose
-    /// contents DevSpace doesn't know are probed: built-in caches, project build output and app
-    /// bundles are skipped, so a routine cleanup doesn't fill the dialog with "couldn't check" lines.
+    /// Categories whose review-required folders can hold anything, including a whole Unity project:
+    /// generic project output (dist, build, Unity Builds), VM folders, Downloads and cloud folders.
+    static let unknownContentCategories: Set<CleanupCategory> = [.projects, .virtualMachines, .downloads, .cloud]
+
+    /// Whether to look inside `target` for open Unity projects before moving it. Only folders whose contents
+    /// DevSpace doesn't know are probed. Regenerable caches, app bundles, Xcode archives, simulator data and
+    /// other known stores are skipped, so a routine cleanup doesn't fill the dialog with "couldn't check" lines.
     public static func shouldProbe(_ target: CleanupTarget) -> Bool {
-        target.safety == .reviewRequired && target.category != .projects && target.category != .apps
+        target.safety == .reviewRequired && unknownContentCategories.contains(target.category)
     }
 
     public static func openUnityProjects(
@@ -175,8 +179,11 @@ public enum InUseProbe {
             while let entry = walker.nextObject() as? URL {
                 entries += 1
                 if entries > maxEntries { incomplete = true; break }
-                let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-                guard values?.isDirectory == true, values?.isSymbolicLink != true else { continue }
+                guard let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else {
+                    incomplete = true // couldn't tell what it is, so it may hide a project
+                    continue
+                }
+                guard values.isDirectory == true, values.isSymbolicLink != true else { continue }
                 if !isOnBootVolume(entry) {
                     walker.skipDescendants()
                     incomplete = true
@@ -188,8 +195,9 @@ public enum InUseProbe {
                 }
                 if walker.level >= maxDepth {
                     walker.skipDescendants()
-                    let children = (try? manager.contentsOfDirectory(atPath: entry.path)) ?? []
-                    if !children.isEmpty { incomplete = true }
+                    // Unlistable counts as unchecked, not as empty.
+                    let children = try? manager.contentsOfDirectory(atPath: entry.path)
+                    if children?.isEmpty != true { incomplete = true }
                 }
             }
             if incomplete || flag.failed { result.incomplete.append(dir) }

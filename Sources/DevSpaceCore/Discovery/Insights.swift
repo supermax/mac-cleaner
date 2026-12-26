@@ -143,6 +143,9 @@ public enum InsightProvider {
             finished.enter() // output fully read
             job.process.terminationHandler = { _ in finished.leave() }
             do { try job.process.run() } catch {
+                // Balance both entries: neither the exit nor the reader will ever leave.
+                finished.leave()
+                finished.leave()
                 continuation.resume(returning: nil)
                 return
             }

@@ -23,7 +23,12 @@ verify() { codesign --verify --deep --strict "$1" >/dev/null 2>&1 }
 [[ -d "$source_app" ]] || die "No app at $source_app. Run ./scripts/build-app.sh first."
 [[ -d "$install_dir" ]] || die "Install folder $install_dir does not exist."
 
-# Recover from an earlier run that stopped part-way.
+# Recover from an earlier run that stopped part-way (e.g. kill -9, which no trap catches).
+# Killed after 4b: no installed app, the working one sits in .previous. Put it back first,
+# so the backup tidy-up below can never throw away the only working copy.
+if [[ ! -e "$app" && -e "$previous" ]]; then
+  mv "$previous" "$app" || die "Cannot restore $previous to $app"
+fi
 if [[ -e "$previous_old" ]]; then
   if [[ -e "$previous" ]]; then rm -rf "$previous_old"; else mv "$previous_old" "$previous" || die "Cannot tidy $previous_old"; fi
 fi

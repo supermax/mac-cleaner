@@ -52,6 +52,8 @@ public struct LargeFileScanner: Sendable {
 
         for root in roots where isOnBootVolume(root) {
             let rootComponents = root.standardizedFileURL.pathComponents
+            // A root that is, or lies inside, an excluded folder (a project folder) isn't searched at all.
+            if excluded.contains(where: { rootComponents.starts(with: $0) }) { continue }
             guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: [.skipsPackageDescendants]) else { continue }
             while let url = walker.nextObject() as? URL {
                 entries += 1

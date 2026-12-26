@@ -2,18 +2,14 @@ import Foundation
 
 /// Decides which items are ticked after a scan finishes.
 public enum SelectionReconciler {
-    /// - On the initial scan, returns the ids of items that are selected by default.
-    /// - On a rescan, keeps only the user's current choices that still exist, so items
-    ///   the user unticked stay unticked and newly found items arrive unselected.
+    /// An item the user ticked or unticked keeps that choice. Every other item follows its refreshed
+    /// default, so an automatic tick is cleared when the item is no longer eligible (it became incomplete,
+    /// review-required, or was changed recently). Report-only items are never selected.
     ///
-    /// Callers must pass the selection as it is when the scan *completes*, not a copy
-    /// captured when the scan started.
-    /// Report-only items are never selected.
-    public static func reconcile(current: Set<String>, results: [ScannedTarget], isInitialScan: Bool) -> Set<String> {
-        let selectable = results.filter { !$0.target.isReportOnly }
-        if isInitialScan {
-            return Set(selectable.filter { $0.target.defaultSelected }.map(\.id))
-        }
-        return current.intersection(selectable.map(\.id))
+    /// Callers pass the choices as they are when the scan *completes*, so changes made during the scan count.
+    public static func reconcile(userChoices: [String: Bool], results: [ScannedTarget]) -> Set<String> {
+        Set(results
+            .filter { !$0.target.isReportOnly && (userChoices[$0.id] ?? $0.target.defaultSelected) }
+            .map(\.id))
     }
 }

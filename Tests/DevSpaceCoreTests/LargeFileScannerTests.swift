@@ -99,3 +99,13 @@ private func scanner(_ root: URL, downloads: URL? = nil, excluding: [URL] = [],
                                    maxEntries: 5, isOnBootVolume: { _ in true })
     #expect(limited.scan().count <= 5)
 }
+
+// PR #2: a root that is itself excluded (a project folder) isn't searched.
+@Test func excludedRootIsSkipped() throws {
+    let root = try Fixture.makeTree(["Documents/old.mov": 2 * MB])
+    try Fixture.touch(root.appending(path: "Documents/old.mov"), daysAgo: 200)
+    let docs = root.appending(path: "Documents")
+    let s = LargeFileScanner(roots: [docs], downloads: root.appending(path: "Downloads"), excluding: [docs],
+                             minimumBytes: Int64(MB), isOnBootVolume: { _ in true })
+    #expect(s.scan().isEmpty)
+}

@@ -17,7 +17,7 @@ DevSpace is a local, native macOS cleanup assistant for game-development machine
 - `Tests/DevSpaceCoreTests/` holds Swift Testing tests for the core library (`swift test`).
 - `Resources/` contains the app icon and bundle metadata.
 - `scripts/build-app.sh` creates and signs `dist/DevSpace.app` (with `Resources/DevSpace.entitlements`). `scripts/install-app.sh` installs it; `scripts/test-install.sh` tests the installer; `scripts/test.sh [--all]` runs the checks; `scripts/package-app.sh` zips the app. The `Makefile` wraps these.
-- `.github/workflows/tests.yml` and `build.yml` run on manual dispatch, pushes to `main` and published releases.
+- `.github/workflows/tests.yml` and `build.yml` run on manual dispatch, pull requests into `main`, pushes to `main` and published releases.
 
 ## Safety rules
 

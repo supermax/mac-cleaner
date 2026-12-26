@@ -48,7 +48,7 @@ public struct ScanService: Sendable {
                 { UnusedAppScanner(runningBundleIDs: runningBundleIDs).scan() },
                 { LargeFileScanner(excluding: roots).scan() },
                 // Dated cloud folders that hold no cloud files at all, offered for review (they are small).
-                { CloudStorageScanner(providers: CloudStorageScanner.discoverProviders().filter(\.hasDatedSuffix)).scan().compactMap(\.possiblyOldTarget) },
+                { CloudStorageScanner.discoverProviders().compactMap { CloudStorageScanner.possiblyOldTarget(for: $0) } },
             ],
             insights: { includeInsights ? await InsightProvider.collect() : [] })
     }
@@ -89,7 +89,8 @@ public struct ScanService: Sendable {
         let measurement = DiskScanner.measure(of: target.url)
         // Empty items are dropped, but an unreadable one is kept so the user sees it couldn't be checked.
         guard measurement.bytes > 0 || !measurement.isComplete else { return nil }
-        if let floor = target.minimumBytes, measurement.bytes < floor { return nil }
+        // The floor applies only to a complete measurement: an unreadable item may be bigger than it looks.
+        if let floor = target.minimumBytes, measurement.isComplete, measurement.bytes < floor { return nil }
         var target = target
         // A partly unreadable item may be newer or larger than it looks: never tick it for the user.
         if !measurement.isComplete { target.defaultSelected = false }

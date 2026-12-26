@@ -347,21 +347,20 @@ private func evict(_ urls: [URL], status: (URL) -> CloudStatusRead, enumerate: C
 
 @Test func packageChildStatesCombineFailClosed() {
     let up = CloudFileStatus.downloaded(localBytes: 9, upload: .uploaded)
-    let childUnknown = CloudStatusRead.cloud(.downloaded(localBytes: 1, upload: .unknown))
-    func combine(_ own: CloudStatusRead, _ children: [CloudStatusRead], iCloud: Bool) -> CloudStatusRead {
+    func combine(_ own: CloudStatusRead, _ children: [PackageMember], iCloud: Bool) -> CloudStatusRead {
         CloudStatusReader.combinePackage(own: own, children: children, packageBytes: 9, toleratesStatelessChildren: iCloud)
     }
     // iCloud tracks a package as one item: stateless children are expected.
-    #expect(combine(.cloud(up), [childUnknown], iCloud: true) == .cloud(up))
-    // Elsewhere, a child that isn't confirmed uploaded makes the package unknown.
-    #expect(combine(.cloud(up), [childUnknown], iCloud: false) == .cloud(.downloaded(localBytes: 9, upload: .unknown)))
+    #expect(combine(.cloud(up), [.stateless], iCloud: true) == .cloud(up))
+    // Elsewhere, a stateless child makes the package unknown.
+    #expect(combine(.cloud(up), [.stateless], iCloud: false) == .cloud(.downloaded(localBytes: 9, upload: .unknown)))
     // A local file inside a cloud package, or cloud files inside a "local" package, is not a clear answer.
-    #expect(combine(.cloud(up), [.notCloud(localBytes: 1)], iCloud: true) == .cloud(.downloaded(localBytes: 9, upload: .unknown)))
-    #expect(combine(.notCloud(localBytes: 9), [childUnknown], iCloud: true) == .cloud(.downloaded(localBytes: 9, upload: .unknown)))
-    #expect(combine(.notCloud(localBytes: 9), [.notCloud(localBytes: 1)], iCloud: false) == .notCloud(localBytes: 9))
+    #expect(combine(.cloud(up), [.read(.notCloud(localBytes: 1))], iCloud: true) == .cloud(.downloaded(localBytes: 9, upload: .unknown)))
+    #expect(combine(.notCloud(localBytes: 9), [.stateless], iCloud: true) == .cloud(.downloaded(localBytes: 9, upload: .unknown)))
+    #expect(combine(.notCloud(localBytes: 9), [.read(.notCloud(localBytes: 1))], iCloud: false) == .notCloud(localBytes: 9))
     // Pending or unreadable inside always wins.
-    #expect(combine(.cloud(up), [.cloud(.downloaded(localBytes: 1, upload: .pending))], iCloud: true) == .cloud(.downloaded(localBytes: 9, upload: .pending)))
-    if case .unreadable = combine(.cloud(up), [.unreadable(reason: "x")], iCloud: true) {} else { Issue.record("expected unreadable") }
+    #expect(combine(.cloud(up), [.read(.cloud(.downloaded(localBytes: 1, upload: .pending)))], iCloud: true) == .cloud(.downloaded(localBytes: 9, upload: .pending)))
+    if case .unreadable = combine(.cloud(up), [.read(.unreadable(reason: "x"))], iCloud: true) {} else { Issue.record("expected unreadable") }
 }
 
 @Test func packageContentsListLeafFilesOfNestedPackages() throws {
@@ -377,7 +376,7 @@ private func evict(_ urls: [URL], status: (URL) -> CloudStatusRead, enumerate: C
 }
 
 @Test func onlineOnlyPackageWithLocalFileIsUnknown() {
-    let r = CloudStatusReader.combinePackage(own: .cloud(.onlineOnly(logicalBytes: 5)), children: [.notCloud(localBytes: 1)],
+    let r = CloudStatusReader.combinePackage(own: .cloud(.onlineOnly(logicalBytes: 5)), children: [.read(.notCloud(localBytes: 1))],
                                              packageBytes: 9, toleratesStatelessChildren: true)
     #expect(r == .cloud(.downloaded(localBytes: 9, upload: .unknown)))
 }
@@ -396,4 +395,55 @@ private func evict(_ urls: [URL], status: (URL) -> CloudStatusRead, enumerate: C
     let (result, called) = evict([root.appending(path: "F")], status: statuses(["a": uploaded, "p": pending]))
     #expect(called.isEmpty)
     #expect(result.skipped.count == 1)
+}
+
+// PR #2: an online-only package with downloaded files inside isn't "online-only".
+@Test func onlineOnlyPackageWithDownloadedFileIsUnknown() {
+    let r = CloudStatusReader.combinePackage(own: .cloud(.onlineOnly(logicalBytes: 5)),
+                                             children: [.read(.cloud(.downloaded(localBytes: 1, upload: .uploaded)))],
+                                             packageBytes: 9, toleratesStatelessChildren: true)
+    #expect(r == .cloud(.downloaded(localBytes: 9, upload: .unknown)))
+}
+
+// PR #2: a file with one upload key missing is unknown, not stateless, and blocks even in iCloud.
+@Test func partialKeysInsideICloudPackageBlock() {
+    let up = CloudFileStatus.downloaded(localBytes: 9, upload: .uploaded)
+    #expect(CloudStatusReader.combinePackage(own: .cloud(up), children: [.stateless], packageBytes: 9, toleratesStatelessChildren: true) == .cloud(up))
+    #expect(CloudStatusReader.combinePackage(own: .cloud(up), children: [.read(.cloud(.downloaded(localBytes: 1, upload: .unknown)))],
+                                             packageBytes: 9, toleratesStatelessChildren: true)
+            == .cloud(.downloaded(localBytes: 9, upload: .unknown)))
+}
+
+// PR #2: folders carry cloud metadata too; a dated folder with a cloud folder inside is not offered.
+@Test func datedFolderWithCloudDirectoryGetsNoTrashTarget() throws {
+    let name = "GoogleDrive-me (01-03-2026 09:08)"
+    let root = try Fixture.makeTree(["\(name)/Sub/a": 1])
+    let scanner = CloudStorageScanner(providers: [provider(root.appending(path: name))],
+                                      status: statuses(["a": .notCloud(localBytes: 1)]),
+                                      directoryStatus: { $0.lastPathComponent == "Sub" ? .cloud(.onlineOnly(logicalBytes: 0)) : .notCloud(localBytes: 0) })
+    #expect(scanner.scan().first?.possiblyOldTarget == nil)
+    let unreadableDir = CloudStorageScanner(providers: [provider(root.appending(path: name))],
+                                            status: statuses(["a": .notCloud(localBytes: 1)]),
+                                            directoryStatus: { $0.lastPathComponent == "Sub" ? .unreadable(reason: "x") : .notCloud(localBytes: 0) })
+    #expect(unreadableDir.scan().first?.possiblyOldTarget == nil)
+}
+
+// PR #2: the scan-time check of dated folders stops at the first sign of cloud content.
+@Test func possiblyOldProbeStopsEarly() throws {
+    let name = "GoogleDrive-me (01-03-2026 09:08)"
+    var spec: [String: Int] = [:]
+    for i in 0..<50 { spec["\(name)/f\(i)"] = 1 }
+    let root = try Fixture.makeTree(spec)
+    let reads = Counter()
+    let target = CloudStorageScanner.possiblyOldTarget(for: provider(root.appending(path: name)),
+                                                       status: { _ in reads.increment(); return .cloud(.onlineOnly(logicalBytes: 1)) })
+    #expect(target == nil)
+    #expect(reads.value == 1)
+}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func increment() { lock.withLock { count += 1 } }
+    var value: Int { lock.withLock { count } }
 }

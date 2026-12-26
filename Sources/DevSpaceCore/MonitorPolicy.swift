@@ -65,7 +65,9 @@ public enum MonitorPolicy {
                 notify = max(notify ?? pending, pending)
             }
         }
-        if notify != nil, let failed = state.lastFailedAttempt, now.timeIntervalSince(failed) < failureRetry {
+        if let held = notify, let failed = state.lastFailedAttempt, now.timeIntervalSince(failed) < failureRetry {
+            // Held back by the failure back-off: keep it owed, so the retry sends the highest level.
+            state.pendingLevel = max(state.pendingLevel ?? held, held)
             notify = nil
         }
         state.observedLevel = level

@@ -167,3 +167,46 @@ private func named(_ targets: [CleanupTarget], _ suffix: String) -> CleanupTarge
     }
     #expect(ProjectArtifactScanner.refusalReason(for: URL(fileURLWithPath: "/Users/someone/Git"), home: home) == nil)
 }
+
+// PR #2: editing an existing source file doesn't touch its folder or .git; it still makes the project active.
+@Test func sourceEditKeepsProjectActive() async throws {
+    let root = try Fixture.makeTree(["Game/Assets/Scripts/a.cs": 1, "Game/ProjectSettings/p.txt": 1, "Game/Library/x.bin": 10])
+    try touchAll(root, daysAgo: 40)
+    try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: root.appending(path: "Game/Assets/Scripts/a.cs").path)
+    let lib = try #require(named(scan(root), "/Game/Library"))
+    let result = await ScanService(baseTargets: { [lib] }, isOnBootVolume: { _ in true }).run()
+    #expect(result.items.first?.target.defaultSelected == false)
+}
+
+// When the project is too big to check for recent edits, its build output isn't ticked.
+@Test func projectTooLargeToCheckIsNotSelected() throws {
+    let root = try Fixture.makeTree(["Game/Assets/a": 1, "Game/Assets/b": 1, "Game/Assets/c": 1, "Game/ProjectSettings/p.txt": 1, "Game/Library/x.bin": 10])
+    try touchAll(root, daysAgo: 40)
+    let found = ProjectArtifactScanner(roots: [root], maxSourceEntries: 2, isOnBootVolume: { _ in true }).scan()
+    #expect(named(found, "/Game/Library")?.defaultSelected == false)
+}
+
+@Test func caseSensitiveVolumeMatchesExactNames() throws {
+    let root = try Fixture.makeTree(["Crate/Cargo.toml": 1, "Crate/Target/main.rs": 1])
+    let exact = ProjectArtifactScanner(roots: [root], isCaseSensitive: { _ in true }, isOnBootVolume: { _ in true }).scan()
+    #expect(named(exact, "/Crate/Target") == nil)
+}
+
+// PR #2: two project kinds claiming one folder keep both kinds' app checks.
+@Test func twoKindsClaimingFolderMergeChecks() throws {
+    let root = try Fixture.makeTree(["App/package.json": 1, "App/build.gradle": 1, "App/build/x": 1])
+    let build = try #require(named(scan(root), "/App/build"))
+    #expect(build.safety == .reviewRequired)
+    #expect(build.relatedBundleIDPrefixes.contains("com.google.android.studio"))
+    #expect(build.relatedBundleIDPrefixes.contains("com.microsoft.VSCode"))
+}
+
+// PR #2: the root is resolved, so a symlink into ~/Library or a different spelling is refused.
+@Test func symlinkedOrRecasedLibraryRootRefused() throws {
+    let base = try Fixture.makeTree(["home/Library/Application Support/x/": 0])
+    let home = base.appending(path: "home")
+    let link = base.appending(path: "Projects")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: home.appending(path: "Library/Application Support"))
+    #expect(ProjectArtifactScanner.refusalReason(for: link, home: home) != nil)
+    #expect(ProjectArtifactScanner.refusalReason(for: home.appending(path: "library/Application Support"), home: home) != nil)
+}

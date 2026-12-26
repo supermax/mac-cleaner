@@ -9,17 +9,23 @@ private func item(_ id: String, selected: Bool) -> ScannedTarget {
 
 @Test func deselectDuringRescanIsKept() {
     let results = [item("a", selected: true), item("b", selected: true), item("c", selected: false)]
-    #expect(SelectionReconciler.reconcile(current: ["b"], results: results, isInitialScan: false) == ["b"])
+    #expect(SelectionReconciler.reconcile(userChoices: ["a": false], results: results) == ["b"])
 }
 
 @Test func initialScanUsesDefaults() {
     let results = [item("a", selected: true), item("b", selected: false)]
-    #expect(SelectionReconciler.reconcile(current: [], results: results, isInitialScan: true) == ["a"])
+    #expect(SelectionReconciler.reconcile(userChoices: [:], results: results) == ["a"])
 }
 
-@Test func newItemsOnRescanAreUnselected() {
-    let results = [item("a", selected: true), item("new", selected: true)]
-    #expect(SelectionReconciler.reconcile(current: ["a", "gone"], results: results, isInitialScan: false) == ["a"])
+@Test func userTickedItemStaysTicked() {
+    let results = [item("a", selected: false)]
+    #expect(SelectionReconciler.reconcile(userChoices: ["a": true], results: results) == ["a"])
+}
+
+// PR #2: an automatic tick follows the refreshed default (a project that became active is unticked).
+@Test func automaticSelectionFollowsNewDefault() {
+    let results = [item("a", selected: false)]
+    #expect(SelectionReconciler.reconcile(userChoices: [:], results: results) == [])
 }
 
 @Test func reportOnlyItemsAreNeverSelected() {
@@ -28,6 +34,6 @@ private func item(_ id: String, selected: Bool) -> ScannedTarget {
     target.isReportOnly = true
     target.defaultSelected = true
     report = ScannedTarget(target: target, bytes: 1, lastModified: nil)
-    #expect(SelectionReconciler.reconcile(current: [], results: [report], isInitialScan: true) == [])
-    #expect(SelectionReconciler.reconcile(current: ["downloads"], results: [report], isInitialScan: false) == [])
+    #expect(SelectionReconciler.reconcile(userChoices: [:], results: [report]) == [])
+    #expect(SelectionReconciler.reconcile(userChoices: ["downloads": true], results: [report]) == [])
 }

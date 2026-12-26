@@ -81,9 +81,59 @@ public struct CloudProviderReport: Sendable {
     /// A dated folder: possibly left from an earlier sign-in.
     public var isPossiblyOld: Bool { provider.hasDatedSuffix }
 
-    /// Offered for Trash only when a dated folder has no cloud metadata at all and everything in it was read.
-    public var possiblyOldTarget: CleanupTarget? {
-        guard isPossiblyOld, isComplete, !sawCloudMetadata, !hasHiddenContent, unreadableCount == 0 else { return nil }
+    /// Offered for Trash only for a dated folder with no cloud metadata anywhere in it (files and folders,
+    /// hidden ones included) and everything in it read. See `CloudStorageScanner.possiblyOldTarget(for:)`.
+    public var possiblyOldTarget: CleanupTarget?
+}
+
+/// Reports how much of each cloud drive is stored on this Mac. Reads metadata only, never file contents.
+public struct CloudStorageScanner: Sendable {
+    public let providers: [CloudProvider]
+    private let status: @Sendable (URL) -> CloudStatusRead
+    private let enumerate: CloudEnumerate
+    private let directoryStatus: @Sendable (URL) -> CloudStatusRead
+
+    /// The Trash target for a dated folder, or nil. Walks files and folders (hidden ones included) and stops at
+    /// the first sign that the folder is still in use: any cloud metadata, any failed read, any listing error,
+    /// or a non-empty hidden folder at the top (Google Drive keeps shared content there). Cheap for a real
+    /// leftover, and quick to give up on a live drive.
+    public static func possiblyOldTarget(
+        for provider: CloudProvider,
+        status: @escaping @Sendable (URL) -> CloudStatusRead = CloudStatusReader.status,
+        directoryStatus: @escaping @Sendable (URL) -> CloudStatusRead = CloudStatusReader.directoryStatus
+    ) -> CleanupTarget? {
+        guard provider.hasDatedSuffix else { return nil }
+        let manager = FileManager.default
+        guard directoryStatus(provider.root) == .notCloud(localBytes: 0) else { return nil }
+        let top = (try? manager.contentsOfDirectory(at: provider.root, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+        let hiddenContent = top.contains { url in
+            url.lastPathComponent.hasPrefix(".")
+                && (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+                && !((try? manager.contentsOfDirectory(atPath: url.path)) ?? ["unlistable"]).isEmpty
+        }
+        if hiddenContent { return nil }
+        final class Failed: @unchecked Sendable { var value = false }
+        let failed = Failed()
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey, .isRegularFileKey]
+        guard let walker = manager.enumerator(at: provider.root, includingPropertiesForKeys: keys, options: [],
+                                              errorHandler: { _, _ in failed.value = true; return false }) else { return nil }
+        while let url = walker.nextObject() as? URL {
+            if failed.value { return nil }
+            guard let values = try? url.resourceValues(forKeys: Set(keys)) else { return nil }
+            if values.isSymbolicLink == true { continue }
+            if values.isDirectory == true, values.isPackage != true {
+                if directoryStatus(url) != .notCloud(localBytes: 0) { return nil }
+                continue
+            }
+            if values.isPackage == true { walker.skipDescendants() }
+            if CloudStorageScanner.ignoredNames.contains(url.lastPathComponent) { continue }
+            guard case .notCloud = status(url) else { return nil }
+        }
+        if failed.value { return nil }
+        return makePossiblyOldTarget(provider)
+    }
+
+    static func makePossiblyOldTarget(_ provider: CloudProvider) -> CleanupTarget {
         let service = provider.displayName
         var target = CleanupTarget(
             id: "cloud-old:\(provider.root.path)",
@@ -98,18 +148,13 @@ public struct CloudProviderReport: Sendable {
         if provider.name == "GoogleDrive" { target.relatedBundleIDPrefixes.append("com.google.drivefs") }
         return target
     }
-}
-
-/// Reports how much of each cloud drive is stored on this Mac. Reads metadata only, never file contents.
-public struct CloudStorageScanner: Sendable {
-    public let providers: [CloudProvider]
-    private let status: @Sendable (URL) -> CloudStatusRead
-    private let enumerate: CloudEnumerate
 
     public init(providers: [CloudProvider],
                 status: @escaping @Sendable (URL) -> CloudStatusRead = CloudStatusReader.status,
+                directoryStatus: @escaping @Sendable (URL) -> CloudStatusRead = CloudStatusReader.directoryStatus,
                 enumerate: @escaping CloudEnumerate = CloudStorageScanner.defaultEnumerate) {
         self.providers = providers
+        self.directoryStatus = directoryStatus
         self.status = status
         self.enumerate = enumerate
     }
@@ -261,6 +306,9 @@ public struct CloudStorageScanner: Sendable {
         report.largestLocalFiles = entries
             .sorted { ($0.status.localBytes ?? 0) > ($1.status.localBytes ?? 0) }
             .prefix(50).map { $0 }
+        if report.isPossiblyOld, report.isComplete, !report.sawCloudMetadata, !report.hasHiddenContent, report.unreadableCount == 0 {
+            report.possiblyOldTarget = Self.possiblyOldTarget(for: provider, status: status, directoryStatus: directoryStatus)
+        }
         return report
     }
 }

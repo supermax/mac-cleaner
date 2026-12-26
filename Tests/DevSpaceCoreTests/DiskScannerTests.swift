@@ -76,3 +76,12 @@ import Testing
     defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: trash.path) }
     #expect(DiskScanner.trashSize(at: trash) == .unreadable)
 }
+
+// PR #2: a partly unreadable Trash isn't an exact total.
+@Test func trashSizeUnreadableWhenPartlyLocked() throws {
+    let root = try Fixture.makeTree(["Trash/a.bin": 1_000, "Trash/locked/b.bin": 1_000])
+    let locked = root.appending(path: "Trash/locked")
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+    #expect(DiskScanner.trashSize(at: root.appending(path: "Trash")) == .unreadable)
+}

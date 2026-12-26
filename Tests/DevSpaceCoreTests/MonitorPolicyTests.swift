@@ -164,3 +164,16 @@ private struct Driver {
     #expect(d.state.lastFailureReason == nil)
     #expect(d.state.pendingLevel == nil)
 }
+
+// PR #2: an escalation held back by the failure back-off must stay owed.
+@Test func escalationDuringBackoffStaysPending() {
+    var d = Driver()
+    d.check(15 * GB, at: 0)                       // urgent, delivered
+    d.check(30 * GB, at: 10)                      // recovers past margin -> warning
+    d.check(30 * GB, at: 20)                      // same level, nothing
+    var state = d.state
+    state = MonitorPolicy.recordFailed(level: .warning, reason: "x", at: t0.addingTimeInterval(25 * 60), state: state)
+    let (notify, next) = MonitorPolicy.evaluate(available: 15 * GB, state: state, thresholds: thresholds, now: t0.addingTimeInterval(30 * 60))
+    #expect(notify == nil)                        // still inside the back-off
+    #expect(next.pendingLevel == .urgent)
+}

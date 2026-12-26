@@ -76,9 +76,9 @@ Set `DEVSPACE_SIGN_IDENTITY` to an "Apple Development" identity to sign with it 
 
 ### GitHub Actions
 
-Two workflows run on a manual start (**Run workflow** in the Actions tab), on every push to `main` (including merged pull requests), and when a release is published:
+Two workflows run on a manual start (**Run workflow** in the Actions tab), on every pull request into `main` (and each new push to it), on every push to `main` (including merged pull requests), and when a release is published:
 
-- **Tests** (`.github/workflows/tests.yml`): unit tests and installer tests.
+- **Tests** (`.github/workflows/tests.yml`): everything `./scripts/test.sh --all` checks (unit tests, app build and signature, installer tests).
 - **Build app** (`.github/workflows/build.yml`): builds and signs the app (ad-hoc), verifies it, and uploads the zip as a build artifact. For a release, the zip (named after the release tag, which must look like `v1.2.3`) is attached to the release by a separate job, the only one allowed to change releases.
 
 Both use the runner's default Xcode.

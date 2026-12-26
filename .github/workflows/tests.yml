@@ -4,6 +4,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+  # pull_request (not pull_request_target): runs with a read-only token and no secrets, so fork PRs are safe.
+  pull_request:
+    branches: [main]
   release:
     types: [published]
 
@@ -29,8 +32,6 @@ jobs:
           xcodebuild -version
           swift --version
 
-      - name: Unit tests
-        run: ./scripts/test.sh
-
-      - name: Installer tests
-        run: ./scripts/test-install.sh
+      # --all builds and signs the app first, which the installer tests need on a fresh runner.
+      - name: Build, unit and installer tests
+        run: ./scripts/test.sh --all

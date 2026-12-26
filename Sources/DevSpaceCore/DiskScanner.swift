@@ -105,7 +105,9 @@ public enum DiskScanner {
     public static func trashSize(at url: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".Trash")) -> TrashSize {
         // Reading the folder's listing first separates "no permission" from "empty".
         guard (try? FileManager.default.contentsOfDirectory(atPath: url.path)) != nil else { return .unreadable }
-        return .bytes(measure(of: url).bytes)
+        let measurement = measure(of: url)
+        // A partly unreadable Trash has no exact total.
+        return measurement.isComplete ? .bytes(measurement.bytes) : .unreadable
     }
 
     public static func storagePressure(thresholds: StorageThresholds = StorageThresholds()) -> StoragePressure? {

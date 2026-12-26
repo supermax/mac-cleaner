@@ -101,3 +101,8 @@ private final class Counter: @unchecked Sendable {
     #expect(data == nil)
     #expect(Date().timeIntervalSince(start) < 20) // the command would run 30 s if not killed; loose for a busy test run
 }
+
+// PR #2: a command that can't start returns nil (and must not crash).
+@Test func missingExecutableReturnsNil() async {
+    #expect(await InsightProvider.runProcess(executable: "/nonexistent/tool", arguments: [], timeout: 2) == nil)
+}

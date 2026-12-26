@@ -22,7 +22,8 @@ final class StorageMonitor: ObservableObject {
     @Published var settings: MonitorSettings {
         didSet {
             let validated = settings.validated()
-            if validated != settings { settings = validated; return }
+            // Assigning inside didSet doesn't run didSet again, so carry on with the corrected values.
+            if validated != settings { settings = validated }
             settings.save(to: defaults)
             if oldValue.checkIntervalMinutes != settings.checkIntervalMinutes { scheduleTimer() }
             if oldValue.dailyFullScan != settings.dailyFullScan { scheduleFullScan() }
@@ -74,8 +75,10 @@ final class StorageMonitor: ObservableObject {
     func start(observing model: CleanerViewModel) {
         guard !started else { return }
         started = true
-        itemsSubscription = model.$items.sink { [weak self] items in
-            if !items.isEmpty { self?.update(from: items) }
+        // Every completed scan updates the estimate, including one that found nothing (after a cleanup).
+        // The first value is the empty list before any scan, which stays "unknown".
+        itemsSubscription = model.$items.dropFirst().sink { [weak self] items in
+            self?.update(from: items)
         }
         NotificationService.registerCategory()
         scheduleTimer()

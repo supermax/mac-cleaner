@@ -25,7 +25,7 @@ struct ContentView: View {
                 CloudReportView(model: cloud)
             } else if model.isScanning && model.items.isEmpty {
                 Spacer(); ProgressView("Measuring folders…").controlSize(.large); Spacer()
-            } else if model.items.isEmpty {
+            } else if model.items.isEmpty && model.insights.isEmpty {
                 ContentUnavailableView("Nothing to clean here", systemImage: "checkmark.circle", description: Text("The developer cache locations DevSpace checks are empty."))
             } else {
                 filterBar
@@ -34,7 +34,7 @@ struct ContentView: View {
                     if !model.insights.isEmpty, !model.filter.isActive {
                         InsightsSection(insights: model.insights, copy: model.copyToPasteboard)
                     }
-                    if model.groups.isEmpty {
+                    if model.groups.isEmpty && model.filter.isActive {
                         Text("No items match the filter.").foregroundStyle(.secondary)
                     }
                     ForEach(model.groups) { group in

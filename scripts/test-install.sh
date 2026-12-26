@@ -73,6 +73,22 @@ for step in 4c 5; do
   [[ $rc != 0 && -z "$(ls -A "$e")" ]]; ok=$?; check "failureOnFirstInstall[$step]" "rc=$rc, contents: $(listing $e)" $ok
 done
 
+# recoversAfterKillBetweenSwapSteps: a kill -9 after 4b left no DevSpace.app, the working app in .previous
+# and the older backup in .previous.old. A retry must put the working app back first.
+for outcome in fail succeed; do
+  k=$(mktemp -d "$work/killed.XXXX")
+  ditto "$work/C/DevSpace.app" "$k/.DevSpace.app.previous"
+  ditto "$work/B/DevSpace.app" "$k/.DevSpace.app.previous.old"
+  if [[ $outcome == fail ]]; then
+    install_from "$k" A 4c; rc=$?
+    [[ $rc != 0 && $(tree_hash "$k/DevSpace.app") == $(tree_hash "$work/C/DevSpace.app") ]]; ok=$?
+  else
+    install_from "$k" A; rc=$?
+    [[ $rc == 0 && $(tree_hash "$k/DevSpace.app") == $(tree_hash "$work/A/DevSpace.app") && $(tree_hash "$k/.DevSpace.app.previous") == $(tree_hash "$work/C/DevSpace.app") ]]; ok=$?
+  fi
+  check "recoversAfterKillBetweenSwapSteps[$outcome]" "rc=$rc, contents: $(listing $k)" $ok
+done
+
 # brokenStagedSignatureStops
 before=$(tree_hash "$d")
 install_from "$d" broken; rc=$?
