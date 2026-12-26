@@ -61,15 +61,24 @@ public enum CleanupSafety: Equatable, Sendable {
     }
 }
 
+/// How a target is offered for cleanup.
+public enum TargetExpansion: Sendable {
+    /// The folder is one item.
+    case whole
+    /// Each direct child of the folder is its own item; the folder itself is never offered.
+    case children
+}
+
 public struct CleanupTarget: Identifiable, Sendable {
-    public let id: String
-    public let title: String
-    public let explanation: String
-    public let relativePath: String
-    public let category: CleanupCategory
-    public let defaultSelected: Bool
-    public let safety: CleanupSafety
-    public let absolutePath: String?
+    public var id: String
+    public var title: String
+    public var explanation: String
+    public var relativePath: String
+    public var category: CleanupCategory
+    public var defaultSelected: Bool
+    public var safety: CleanupSafety
+    public var absolutePath: String?
+    public var expansion: TargetExpansion
 
     public init(
         id: String,
@@ -79,7 +88,8 @@ public struct CleanupTarget: Identifiable, Sendable {
         category: CleanupCategory,
         defaultSelected: Bool,
         safety: CleanupSafety,
-        absolutePath: String? = nil
+        absolutePath: String? = nil,
+        expansion: TargetExpansion = .whole
     ) {
         self.id = id
         self.title = title
@@ -89,10 +99,32 @@ public struct CleanupTarget: Identifiable, Sendable {
         self.defaultSelected = defaultSelected
         self.safety = safety
         self.absolutePath = absolutePath
+        self.expansion = expansion
+    }
+
+    /// For `.children`, one unselected target per direct child (hidden files and `.localized` skipped).
+    /// For `.whole`, `[self]`.
+    public func expanded() -> [CleanupTarget] {
+        guard expansion == .children else { return [self] }
+        let entries = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        return entries
+            .filter { $0.lastPathComponent != ".localized" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .map { child in
+                CleanupTarget(
+                    id: "\(id)/\(child.lastPathComponent)",
+                    title: "\(title) · \(child.lastPathComponent)",
+                    explanation: explanation,
+                    relativePath: "",
+                    category: category,
+                    defaultSelected: false,
+                    safety: safety,
+                    absolutePath: child.path)
+            }
     }
 
     public var url: URL {
-        if let absolutePath { return URL(fileURLWithPath: absolutePath, isDirectory: true) }
+        if let absolutePath { return URL(fileURLWithPath: absolutePath) }
         return FileManager.default.homeDirectoryForCurrentUser.appending(path: relativePath)
     }
 
@@ -132,10 +164,10 @@ public struct CleanupTarget: Identifiable, Sendable {
         .init(id: "homebrew-cache", title: "Homebrew Downloads", explanation: "Downloaded formula bottles and source archives. Homebrew downloads them again if required.", relativePath: "Library/Caches/Homebrew", category: .languages, defaultSelected: true, safety: .regenerable),
         .init(id: "docker-logs", title: "Docker Desktop Logs", explanation: "Diagnostic logs from Docker Desktop. Containers, images, and volumes are not included.", relativePath: "Library/Containers/com.docker.docker/Data/log", category: .containers, defaultSelected: true, safety: .regenerable),
         .init(id: "docker-managed-data", title: "Docker Desktop Managed Data", explanation: "Docker images, containers, volumes, and VM disk data. Quit Docker first; removing it resets Docker Desktop.", relativePath: "Library/Containers/com.docker.docker/Data/vms", category: .containers, defaultSelected: false, safety: .reviewRequired),
-        .init(id: "parallels-vms", title: "Parallels Virtual Machines", explanation: "Complete Parallels VM bundles. Remove only machines you no longer need.", relativePath: "Parallels", category: .virtualMachines, defaultSelected: false, safety: .reviewRequired),
-        .init(id: "virtualbox-vms", title: "VirtualBox VMs", explanation: "Complete VirtualBox VM images. Remove only machines you no longer need.", relativePath: "VirtualBox VMs", category: .virtualMachines, defaultSelected: false, safety: .reviewRequired),
-        .init(id: "vmware-vms", title: "VMware Virtual Machines", explanation: "Complete VMware VM bundles. Remove only machines you no longer need.", relativePath: "Documents/Virtual Machines.localized", category: .virtualMachines, defaultSelected: false, safety: .reviewRequired),
-        .init(id: "downloads", title: "Downloads", explanation: "Your Downloads folder. This is never selected automatically.", relativePath: "Downloads", category: .downloads, defaultSelected: false, safety: .reviewRequired)
+        .init(id: "parallels-vms", title: "Parallels Virtual Machines", explanation: "Complete Parallels VM bundles. Remove only machines you no longer need.", relativePath: "Parallels", category: .virtualMachines, defaultSelected: false, safety: .reviewRequired, expansion: .children),
+        .init(id: "virtualbox-vms", title: "VirtualBox VMs", explanation: "Complete VirtualBox VM images. Remove only machines you no longer need.", relativePath: "VirtualBox VMs", category: .virtualMachines, defaultSelected: false, safety: .reviewRequired, expansion: .children),
+        .init(id: "vmware-vms", title: "VMware Virtual Machines", explanation: "Complete VMware VM bundles. Remove only machines you no longer need.", relativePath: "Documents/Virtual Machines.localized", category: .virtualMachines, defaultSelected: false, safety: .reviewRequired, expansion: .children),
+        .init(id: "downloads", title: "Downloads", explanation: "An item in your Downloads folder. Downloads are never selected automatically; check before moving to Trash.", relativePath: "Downloads", category: .downloads, defaultSelected: false, safety: .reviewRequired, expansion: .children)
     ]
 
     /// Finds only known Unity/Xcode output inside the current user's temporary directory.

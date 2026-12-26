@@ -63,13 +63,11 @@ final class CleanerViewModel: ObservableObject {
     func scan() {
         isScanning = true
         status = "Scanning local developer caches…"
+        let service = ScanService()
         Task.detached(priority: .userInitiated) {
-            let targets = CleanupTarget.defaults + CleanupTarget.temporaryBuildArtifacts()
-            let results = targets.compactMap { target -> ScannedTarget? in
-                let measurement = DiskScanner.measure(of: target.url)
-                return measurement.bytes > 0 ? ScannedTarget(target: target, bytes: measurement.bytes, lastModified: measurement.lastModified, isComplete: measurement.isComplete) : nil
-            }.sorted { $0.bytes > $1.bytes }
-            let pressure = DiskScanner.storagePressure()
+            let scan = await service.run()
+            let results = scan.items
+            let pressure = scan.pressure
             await MainActor.run {
                 self.items = results
                 // Read the selection now, at completion, so changes made during the scan are kept.
