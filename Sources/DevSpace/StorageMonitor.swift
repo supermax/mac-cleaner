@@ -170,7 +170,7 @@ final class StorageMonitor: ObservableObject {
         scheduler.qualityOfService = .utility
         scheduler.schedule { [weak self] completion in
             Task {
-                let result = await ScanService.standard(settings: MonitorSettings.load(from: .standard), runningBundleIDs: RunningApps.bundleIDs()).run()
+                let result = await ScanService.standard(settings: MonitorSettings.load(from: .standard), runningBundleIDs: RunningApps.bundleIDs(), includeInsights: false).run()
                 await MainActor.run { self?.lastReclaimableBytes = StorageMonitor.reclaimable(result.items) }
                 completion(.finished)
             }

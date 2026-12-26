@@ -12,7 +12,7 @@ public struct ScanService: Sendable {
     private let baseTargets: @Sendable () -> [CleanupTarget]
     private let extraSources: [@Sendable () -> [CleanupTarget]]
     private let isOnBootVolume: @Sendable (URL) -> Bool
-    private let insights: @Sendable () -> [Insight]
+    private let insights: @Sendable () async -> [Insight]
 
     /// Most measurements running at once.
     static let concurrency = 4
@@ -22,7 +22,7 @@ public struct ScanService: Sendable {
         baseTargets: @escaping @Sendable () -> [CleanupTarget] = { CleanupTarget.defaults + CleanupTarget.temporaryBuildArtifacts() },
         extraSources: [@Sendable () -> [CleanupTarget]] = [],
         isOnBootVolume: @escaping @Sendable (URL) -> Bool = VolumeFilter.isOnBootVolume,
-        insights: @escaping @Sendable () -> [Insight] = { [] }
+        insights: @escaping @Sendable () async -> [Insight] = { [] }
     ) {
         self.isOnBootVolume = isOnBootVolume
         self.insights = insights
@@ -33,7 +33,8 @@ public struct ScanService: Sendable {
 
     /// The full scan used by the window and the daily background scan: built-in locations plus discovery
     /// (project build output, unused apps, large old files). `runningBundleIDs` keeps open apps out of the list.
-    public static func standard(settings: MonitorSettings, runningBundleIDs: Set<String> = []) -> ScanService {
+    /// `includeInsights` is false for the background scan, which only needs reclaimable bytes.
+    public static func standard(settings: MonitorSettings, runningBundleIDs: Set<String> = [], includeInsights: Bool = true) -> ScanService {
         let configured = settings.projectRoots.isEmpty
             ? ProjectArtifactScanner.defaultRoots()
             : settings.projectRoots.map { URL(fileURLWithPath: $0) }
@@ -47,11 +48,20 @@ public struct ScanService: Sendable {
                 { UnusedAppScanner(runningBundleIDs: runningBundleIDs).scan() },
                 { LargeFileScanner(excluding: roots).scan() },
             ],
-            insights: { InsightProvider.collect() })
+            insights: { includeInsights ? await InsightProvider.collect() : [] })
     }
 
     public func run() async -> ScanResult {
-        let targets = TargetSet.merge((baseTargets() + extraSources.flatMap { $0() }).flatMap { $0.expanded() })
+        async let insightList = insights()
+        // Discovery sources walk different folders, so they run side by side; results keep source order.
+        let sources = [baseTargets] + extraSources
+        let found = await withTaskGroup(of: (Int, [CleanupTarget]).self) { group in
+            for (index, source) in sources.enumerated() { group.addTask { (index, source()) } }
+            var bySource: [Int: [CleanupTarget]] = [:]
+            for await (index, targets) in group { bySource[index] = targets }
+            return sources.indices.flatMap { bySource[$0] ?? [] }
+        }
+        let targets = TargetSet.merge(found.flatMap { $0.expanded() })
             // Final guard: nothing off the internal boot volume is ever offered.
             .filter { isOnBootVolume($0.url) }
         let measured = await withTaskGroup(of: ScannedTarget?.self) { group in
@@ -70,13 +80,14 @@ public struct ScanService: Sendable {
             return results
         }
         let items = measured.sorted { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.id < $1.id }
-        return ScanResult(items: items, pressure: DiskScanner.storagePressure(thresholds: thresholds), insights: insights())
+        return ScanResult(items: items, pressure: DiskScanner.storagePressure(thresholds: thresholds), insights: await insightList)
     }
 
     private static func measure(_ target: CleanupTarget) -> ScannedTarget? {
         let measurement = DiskScanner.measure(of: target.url)
         // Empty items are dropped, but an unreadable one is kept so the user sees it couldn't be checked.
         guard measurement.bytes > 0 || !measurement.isComplete else { return nil }
+        if let floor = target.minimumBytes, measurement.bytes < floor { return nil }
         var target = target
         // A partly unreadable item may be newer or larger than it looks: never tick it for the user.
         if !measurement.isComplete { target.defaultSelected = false }

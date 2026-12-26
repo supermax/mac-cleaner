@@ -100,6 +100,9 @@ public struct CleanupTarget: Identifiable, Sendable {
     /// When set, the item is preselected only if nothing inside it changed after this date
     /// (checked after measuring, so a recently used build folder stays unticked).
     public var selectOnlyIfUnchangedSince: Date?
+    /// When set, the item is dropped if it measures smaller than this. Lets a scanner filter by size
+    /// without measuring the item a second time.
+    public var minimumBytes: Int64?
 
     public init(
         id: String,
@@ -277,6 +280,8 @@ public struct ScannedTarget: Identifiable, Sendable {
     /// True when there were too many hard-linked files to record them all.
     public var sharedInodesTruncated: Bool
     public var id: String { target.id }
+    /// The item's path in comparable form (see `TargetSet.canonicalComponents`), worked out once.
+    public let pathKey: [String]
 
     public init(target: CleanupTarget, bytes: Int64, lastModified: Date?, isComplete: Bool = true,
                 sharedInodes: [InodeKey: Int64] = [:], sharedInodesTruncated: Bool = false) {
@@ -286,6 +291,7 @@ public struct ScannedTarget: Identifiable, Sendable {
         self.isComplete = isComplete
         self.sharedInodes = sharedInodes
         self.sharedInodesTruncated = sharedInodesTruncated
+        self.pathKey = TargetSet.canonicalComponents(target.url.path)
     }
 
     public init(target: CleanupTarget, measurement: DiskMeasurement) {

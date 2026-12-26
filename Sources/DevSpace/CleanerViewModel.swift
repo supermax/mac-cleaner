@@ -4,8 +4,8 @@ import DevSpaceCore
 
 @MainActor
 final class CleanerViewModel: ObservableObject {
-    @Published var items: [ScannedTarget] = []
-    @Published var selection: Set<String> = []
+    @Published var items: [ScannedTarget] = [] { didSet { updateIncludedIn() } }
+    @Published var selection: Set<String> = [] { didSet { updateIncludedIn() } }
     @Published var isScanning = false
     @Published var status = "Ready to scan your developer caches."
     @Published var showingConfirmation = false
@@ -27,45 +27,45 @@ final class CleanerViewModel: ObservableObject {
     var selectedBytes: Int64 { TargetSet.totalBytes(TargetSet.effective(selectedItems)) }
     var foundBytes: Int64 { TargetSet.totalBytes(selectableItems) }
     var foundIsApproximate: Bool { TargetSet.totalIsApproximate(selectableItems) }
+    var selectedIsApproximate: Bool { TargetSet.totalIsApproximate(TargetSet.effective(selectedItems)) }
+    static let approximateHelp = "May be over-counted: too many hard-linked files to check."
     var selectedItems: [ScannedTarget] { selectableItems.filter { selection.contains($0.id) } }
     var allItemsSelected: Bool { !selectableItems.isEmpty && selection.count == selectableItems.count }
 
-    /// The selected item that already includes `item`, if any (its row shows "Included in …").
-    func includingItem(for item: ScannedTarget) -> ScannedTarget? {
-        TargetSet.selectedAncestor(of: item, selected: selectedItems)
+    /// The selected item that already includes each row, by row id (its row shows "Included in …").
+    /// Worked out once per change of items or selection, not once per row per redraw.
+    private(set) var includedIn: [String: ScannedTarget] = [:]
+
+    private func updateIncludedIn() {
+        let selected = selectedItems
+        var map: [String: ScannedTarget] = [:]
+        for item in items {
+            if let outer = TargetSet.selectedAncestor(of: item, selected: selected) { map[item.id] = outer }
+        }
+        includedIn = map
     }
 
-    /// What the confirmation dialog says. Evaluated when the user asks to move items,
-    /// not when the scan ran, so an app or Unity project opened since then is named.
-    struct Confirmation {
-        var warnings: [String] = []
-        var uncheckedTitles: [String] = []
-        var reviewRequiredCount = 0
-        var needsMoveAnyway: Bool { !warnings.isEmpty || !uncheckedTitles.isEmpty }
-    }
-    @Published var confirmation = Confirmation()
+    func includingItem(for item: ScannedTarget) -> ScannedTarget? { includedIn[item.id] }
+
+    /// What the open confirmation shows and what Move then moves; ticking more items later doesn't change it.
+    @Published var plan = CleanupPlan()
+    /// True while the confirmation is being prepared; the Move button is disabled meanwhile.
+    @Published var isPreparingCleanup = false
 
     func prepareConfirmation() {
-        let covered = TargetSet.covered(selected: selectedItems, all: items)
-        let effective = TargetSet.effective(selectedItems)
+        guard !isPreparingCleanup else { return }
+        isPreparingCleanup = true
+        let selected = selectedItems
+        let all = items
         let running = NSWorkspace.shared.runningApplications.compactMap { app -> RunningApp? in
             guard let bundleID = app.bundleIdentifier else { return nil }
             return RunningApp(bundleID: bundleID, name: app.localizedName)
         }
-        let targets = covered.map(\.target)
-        let directories = effective.filter {
-            InUseProbe.shouldProbe($0.target) && (try? $0.target.url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
-        }
         Task.detached(priority: .userInitiated) {
-            let appWarnings = RunningAppMatcher.warnings(for: targets, running: running)
-            let probe = InUseProbe.openUnityProjects(under: directories.map(\.target.url))
-            let unchecked = directories.filter { item in probe.incomplete.contains { $0.path == item.target.url.path } }.map(\.target.title)
-            let result = Confirmation(
-                warnings: Array(Set(appWarnings + probe.openProjects)).sorted(),
-                uncheckedTitles: unchecked,
-                reviewRequiredCount: covered.filter { $0.target.safety == .reviewRequired }.count)
+            let plan = CleanupPlan.make(selected: selected, all: all, running: running)
             await MainActor.run {
-                self.confirmation = result
+                self.plan = plan
+                self.isPreparingCleanup = false
                 self.showingConfirmation = true
             }
         }
@@ -104,10 +104,11 @@ final class CleanerViewModel: ObservableObject {
     }
 
     func clean() {
-        // Only outermost items are moved; anything inside them goes along.
-        let selected = TargetSet.effective(selectedItems)
+        // Move exactly what the confirmation showed: its outermost items (anything inside them goes along).
+        let selected = plan.items
         let urls = selected.map { $0.target.url }
-        let selectedBytes = TargetSet.totalBytes(selected)
+        let selectedBytes = plan.bytes
+        plan = CleanupPlan()
         guard !urls.isEmpty else { return }
         NSWorkspace.shared.recycle(urls) { recycledURLs, error in
             DispatchQueue.main.async {

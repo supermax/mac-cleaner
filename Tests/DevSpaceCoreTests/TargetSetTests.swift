@@ -164,3 +164,59 @@ private func item(_ t: CleanupTarget, bytes: Int64 = 1, shared: [InodeKey: Int64
 @Test func probeChecksReviewRequiredFolders() {
     #expect(InUseProbe.shouldProbe(target("vm", "/u/Parallels/Win.pvm", safety: .reviewRequired, category: .virtualMachines)) == true)
 }
+
+// Built-in paths use fixed spelling; scanners use the names on disk. Both must compare equal.
+@Test func caseDifferenceStillNested() throws {
+    let root = try Fixture.makeTree(["Docs/VM/a.bin": 1])
+    let outer = item(target("o", root.appending(path: "docs").path))
+    let inner = item(target("i", root.appending(path: "Docs/VM").path))
+    #expect(TargetSet.effective([outer, inner]).map(\.id) == ["o"])
+}
+
+@Test func pathThroughLinkedFolderStillNested() throws {
+    let root = try Fixture.makeTree(["real/inner/sub/a.bin": 1])
+    try FileManager.default.createSymbolicLink(at: root.appending(path: "link"), withDestinationURL: root.appending(path: "real"))
+    let outer = item(target("o", root.appending(path: "link/inner").path))
+    let inner = item(target("i", root.appending(path: "real/inner/sub").path))
+    #expect(TargetSet.effective([outer, inner]).map(\.id) == ["o"])
+}
+
+// Moving a symlink moves only the link, so a link is never treated as containing its target's contents.
+@Test func symlinkItselfDoesNotContainTarget() throws {
+    let root = try Fixture.makeTree(["real/sub/a.bin": 1])
+    try FileManager.default.createSymbolicLink(at: root.appending(path: "link"), withDestinationURL: root.appending(path: "real"))
+    let link = item(target("l", root.appending(path: "link").path))
+    let sub = item(target("s", root.appending(path: "real/sub").path))
+    #expect(Set(TargetSet.effective([link, sub]).map(\.id)) == ["l", "s"])
+}
+
+@Test func planMovesOnlyOutermostSelected() {
+    let outer = item(target("o", "/u/a"), bytes: 10)
+    let inner = item(target("i", "/u/a/b"), bytes: 4)
+    let plan = CleanupPlan.make(selected: [outer, inner], all: [outer, inner], running: [], probe: { _ in ProbeResult() })
+    #expect(plan.items.map(\.id) == ["o"])
+    #expect(plan.bytes == 10)
+}
+
+@Test func planProbesOnlyUnknownFolders() throws {
+    let root = try Fixture.makeTree(["cache/x": 1, "vm/y": 1])
+    let cache = item(target("cache", root.appending(path: "cache").path))
+    let vm = item(target("vm", root.appending(path: "vm").path, safety: .reviewRequired, category: .virtualMachines))
+    var probed: [String] = []
+    let plan = CleanupPlan.make(selected: [cache, vm], all: [cache, vm], running: [], probe: { dirs in
+        probed = dirs.map(\.lastPathComponent)
+        return ProbeResult(openProjects: ["Unity project X is open"], incomplete: dirs)
+    })
+    #expect(probed == ["vm"])
+    #expect(plan.uncheckedTitles == ["vm"])
+    #expect(plan.warnings == ["Unity project X is open"])
+    #expect(plan.needsMoveAnyway)
+}
+
+@Test func planCountsCoveredReviewRequired() {
+    let outer = item(target("o", "/u/a"))
+    let inner = item(target("i", "/u/a/b", safety: .reviewRequired, selected: false))
+    let plan = CleanupPlan.make(selected: [outer], all: [outer, inner], running: [], probe: { _ in ProbeResult() })
+    #expect(plan.reviewRequiredCount == 1)
+    #expect(plan.needsMoveAnyway == false)
+}

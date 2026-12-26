@@ -71,3 +71,33 @@ private let unavailableJSON = Data("""
     let result = await ScanService(baseTargets: { [] }, insights: { [insight] }).run()
     #expect(result.insights == [insight])
 }
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func increment() { lock.withLock { count += 1 } }
+    var value: Int { lock.withLock { count } }
+}
+
+// Without Xcode, xcrun would show the "install developer tools" prompt: run nothing.
+@Test func noDeveloperToolsRunsNoCommand() async {
+    let calls = Counter()
+    let insights = await InsightProvider.collect(developerDirectory: { nil },
+                                                 run: { _ in calls.increment(); return nil },
+                                                 trash: { .bytes(0) })
+    #expect(calls.value == 0)
+    #expect(insights.isEmpty)
+}
+
+@Test func commandOutputReturned() async {
+    let data = await InsightProvider.runProcess(executable: "/bin/echo", arguments: ["hi"], timeout: 5)
+    #expect(data == Data("hi\n".utf8))
+}
+
+@Test func commandIgnoringTerminateIsKilled() async {
+    let start = Date()
+    let data = await InsightProvider.runProcess(executable: "/bin/sh", arguments: ["-c", "trap '' TERM; exec sleep 30"],
+                                                timeout: 0.3, grace: 0.3)
+    #expect(data == nil)
+    #expect(Date().timeIntervalSince(start) < 20) // the command would run 30 s if not killed; loose for a busy test run
+}

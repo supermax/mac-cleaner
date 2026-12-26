@@ -92,40 +92,79 @@ public enum InsightProvider {
             bytes: bytes, command: nil, previewCommand: nil, warning: nil)
     }
 
-    /// Runs the read-only simctl listings (10 s timeout each) and checks the Trash.
-    public static func collect() -> [Insight] {
+    /// Runs the read-only simctl listings (10 s timeout each) and checks the Trash. Skips simctl when no
+    /// Xcode with simctl is selected, so xcrun never shows the "install developer tools" prompt.
+    public static func collect(
+        developerDirectory: @Sendable () async -> String? = { await currentDeveloperDirectory() },
+        run: @Sendable ([String]) async -> Data? = { await runProcess(executable: "/usr/bin/xcrun", arguments: $0, timeout: 10) },
+        trash: @Sendable () -> TrashSize = { DiskScanner.trashSize() }
+    ) async -> [Insight] {
         var insights: [Insight] = []
-        if let data = run(["simctl", "runtime", "list", "-j"]) { insights += simulatorRuntimes(json: data) }
-        if let data = run(["simctl", "list", "devices", "unavailable", "-j"]), let insight = unavailableDevices(json: data) {
-            insights.append(insight)
+        if await developerDirectory() != nil {
+            if let data = await run(["simctl", "runtime", "list", "-j"]) { insights += simulatorRuntimes(json: data) }
+            if let data = await run(["simctl", "list", "devices", "unavailable", "-j"]), let insight = unavailableDevices(json: data) {
+                insights.append(insight)
+            }
         }
-        if let insight = trash(DiskScanner.trashSize()) { insights.append(insight) }
+        if let insight = self.trash(trash()) { insights.append(insight) }
         return insights
     }
 
-    private final class Box: @unchecked Sendable { var data = Data() }
+    /// The selected developer folder if it contains simctl (a full Xcode), else nil.
+    /// `xcode-select -p` only prints the setting; it never prompts.
+    public static func currentDeveloperDirectory() async -> String? {
+        guard let data = await runProcess(executable: "/usr/bin/xcode-select", arguments: ["-p"], timeout: 5),
+              let path = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !path.isEmpty,
+              FileManager.default.isExecutableFile(atPath: path + "/usr/bin/simctl") else { return nil }
+        return path
+    }
 
-    private static func run(_ arguments: [String], timeout: TimeInterval = 10) -> Data? {
+    private final class Job: @unchecked Sendable {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-        process.arguments = arguments
+        let lock = NSLock()
+        var data = Data()
+        var timedOut = false
+    }
+
+    /// Runs a command without blocking a thread while it runs. Returns its output, or nil if it failed to
+    /// start, exited with an error, or ran past `timeout`. A command that ignores the stop request is
+    /// killed `grace` seconds later, so nothing is left running.
+    public static func runProcess(executable: String, arguments: [String], timeout: TimeInterval, grace: TimeInterval = 2) async -> Data? {
+        let job = Job()
+        job.process.executableURL = URL(fileURLWithPath: executable)
+        job.process.arguments = arguments
         let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return nil }
-        // Drain the pipe on a plain thread so a large listing can't fill the pipe and stall the process.
-        let box = Box()
-        let done = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .utility).async {
-            box.data = output.fileHandleForReading.readDataToEndOfFile()
-            done.signal()
+        job.process.standardOutput = output
+        job.process.standardError = FileHandle.nullDevice
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in
+            let finished = DispatchGroup()
+            finished.enter() // process exit
+            finished.enter() // output fully read
+            job.process.terminationHandler = { _ in finished.leave() }
+            do { try job.process.run() } catch {
+                continuation.resume(returning: nil)
+                return
+            }
+            // Read on a dispatch thread so a large listing can't fill the pipe and stall the process.
+            DispatchQueue.global(qos: .utility).async {
+                let data = output.fileHandleForReading.readDataToEndOfFile()
+                job.lock.withLock { job.data = data }
+                finished.leave()
+            }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
+                guard job.process.isRunning else { return }
+                job.lock.withLock { job.timedOut = true }
+                job.process.terminate()
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + grace) {
+                    if job.process.isRunning { kill(job.process.processIdentifier, SIGKILL) }
+                }
+            }
+            finished.notify(queue: .global(qos: .utility)) {
+                let (data, timedOut) = job.lock.withLock { (job.data, job.timedOut) }
+                continuation.resume(returning: timedOut || job.process.terminationStatus != 0 ? nil : data)
+            }
         }
-        if done.wait(timeout: .now() + timeout) == .timedOut {
-            process.terminate()
-            return nil
-        }
-        process.waitUntilExit()
-        return process.terminationStatus == 0 ? box.data : nil
     }
 
     private static func platformName(_ identifier: String?) -> String {

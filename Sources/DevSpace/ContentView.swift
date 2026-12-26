@@ -46,7 +46,7 @@ struct ContentView: View {
         }
         .alert(confirmationTitle, isPresented: $model.showingConfirmation) {
             Button("Cancel", role: .cancel) {}
-            Button(model.confirmation.needsMoveAnyway ? "Move Anyway" : "Move to Trash", role: .destructive) { model.clean() }
+            Button(model.plan.needsMoveAnyway ? "Move Anyway" : "Move to Trash", role: .destructive) { model.clean() }
         } message: {
             Text(confirmationMessage)
         }
@@ -86,12 +86,17 @@ struct ContentView: View {
         HStack {
             VStack(alignment: .leading, spacing: 3) {
                 Text(model.status).foregroundStyle(.secondary).lineLimit(2)
-                if !model.isScanning { Text("Selected: \(CleanerViewModel.formatter.string(fromByteCount: model.selectedBytes))").font(.caption).foregroundStyle(.secondary) }
+                    .help(model.foundIsApproximate ? CleanerViewModel.approximateHelp : "")
+                if !model.isScanning {
+                    Text("Selected: \(model.selectedIsApproximate ? "about " : "")\(CleanerViewModel.formatter.string(fromByteCount: model.selectedBytes))")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .help(model.selectedIsApproximate ? CleanerViewModel.approximateHelp : "")
+                }
             }
             Spacer()
             Button("Move Selected to Trash", systemImage: "trash") { model.prepareConfirmation() }
                 .buttonStyle(.borderedProminent)
-                .disabled(model.selection.isEmpty || model.isScanning)
+                .disabled(model.selection.isEmpty || model.isScanning || model.isPreparingCleanup)
         }
         .padding(18)
     }
@@ -124,8 +129,8 @@ struct ContentView: View {
     }
 
     private var confirmationMessage: String {
-        let c = model.confirmation
-        let size = CleanerViewModel.formatter.string(fromByteCount: model.selectedBytes)
+        let c = model.plan
+        let size = (c.isApproximate ? "About " : "") + CleanerViewModel.formatter.string(fromByteCount: c.bytes)
         var parts = ["\(size) will be moved to the Trash. This is reversible until you empty the Trash."]
         if c.reviewRequiredCount > 0 {
             parts.append("This includes \(c.reviewRequiredCount) review-required item\(c.reviewRequiredCount == 1 ? "" : "s").")
@@ -143,8 +148,8 @@ struct ContentView: View {
     }
 
     private var confirmationTitle: String {
-        if !model.confirmation.warnings.isEmpty { return "Quit running apps before cleanup" }
-        if model.confirmation.needsMoveAnyway { return "Some folders couldn't be fully checked" }
+        if !model.plan.warnings.isEmpty { return "Quit running apps before cleanup" }
+        if model.plan.needsMoveAnyway { return "Some folders couldn't be fully checked" }
         return "Move selected files to Trash?"
     }
 }

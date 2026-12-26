@@ -8,7 +8,6 @@ public struct UnusedAppScanner: Sendable {
     public let minimumBytes: Int64
     public let now: Date
     private let lastUsed: @Sendable (URL) -> Date?
-    private let size: @Sendable (URL) -> Int64
     private let runningBundleIDs: Set<String>
     private let isOnBootVolume: @Sendable (URL) -> Bool
 
@@ -18,7 +17,6 @@ public struct UnusedAppScanner: Sendable {
         minimumBytes: Int64 = 200_000_000,
         now: Date = .now,
         lastUsed: @escaping @Sendable (URL) -> Date? = UnusedAppScanner.spotlightLastUsed,
-        size: @escaping @Sendable (URL) -> Int64 = { DiskScanner.measure(of: $0).bytes },
         runningBundleIDs: Set<String> = [],
         isOnBootVolume: @escaping @Sendable (URL) -> Bool = VolumeFilter.isOnBootVolume
     ) {
@@ -27,7 +25,6 @@ public struct UnusedAppScanner: Sendable {
         self.minimumBytes = minimumBytes
         self.now = now
         self.lastUsed = lastUsed
-        self.size = size
         self.runningBundleIDs = runningBundleIDs
         self.isOnBootVolume = isOnBootVolume
     }
@@ -45,8 +42,7 @@ public struct UnusedAppScanner: Sendable {
                   let bundleID = Bundle(url: app)?.bundleIdentifier,
                   !bundleID.hasPrefix("com.apple.") || bundleID == "com.apple.dt.Xcode",
                   !runningBundleIDs.contains(bundleID),
-                  let used = lastUsed(app), used < cutoff,
-                  size(app) >= minimumBytes else { return nil }
+                  let used = lastUsed(app), used < cutoff else { return nil }
             var target = CleanupTarget(
                 id: "app:\(app.path)",
                 title: app.deletingPathExtension().lastPathComponent,
@@ -57,6 +53,8 @@ public struct UnusedAppScanner: Sendable {
                 safety: .reviewRequired,
                 absolutePath: app.path)
             target.relatedBundleIDPrefixes = [bundleID]
+            // Measured once, by the scan; smaller apps are dropped there.
+            target.minimumBytes = minimumBytes
             return target
         }
     }

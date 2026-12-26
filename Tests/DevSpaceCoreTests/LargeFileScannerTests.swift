@@ -80,3 +80,22 @@ private func scanner(_ root: URL, downloads: URL? = nil, excluding: [URL] = [],
     let selectable = result.items.filter { !$0.target.isReportOnly }
     #expect(TargetSet.totalBytes(selectable) == file.bytes)
 }
+
+@Test func largeFileSearchSkipsHiddenAndBuildFolders() throws {
+    let root = try Fixture.makeTree(["Documents/web/.git/pack.bin": 2 * MB, "Documents/web/node_modules/big.bin": 2 * MB,
+                                     "Documents/old.mov": 2 * MB])
+    for path in ["Documents/web/.git/pack.bin", "Documents/web/node_modules/big.bin", "Documents/old.mov"] {
+        try Fixture.touch(root.appending(path: path), daysAgo: 200)
+    }
+    #expect(scanner(root).scan().map(\.title) == ["old.mov"])
+}
+
+@Test func largeFileSearchStopsAtEntryLimit() throws {
+    var spec: [String: Int] = [:]
+    for i in 0..<20 { spec["Movies/f\(i).bin"] = MB + 1 }
+    let root = try Fixture.makeTree(spec)
+    for i in 0..<20 { try Fixture.touch(root.appending(path: "Movies/f\(i).bin"), daysAgo: 200) }
+    let limited = LargeFileScanner(roots: [root], downloads: root.appending(path: "Downloads"), minimumBytes: Int64(MB),
+                                   maxEntries: 5, isOnBootVolume: { _ in true })
+    #expect(limited.scan().count <= 5)
+}

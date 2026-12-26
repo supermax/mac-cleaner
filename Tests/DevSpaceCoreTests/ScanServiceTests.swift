@@ -92,3 +92,33 @@ import Testing
     let result = await ScanService(baseTargets: { [target] }).run()
     #expect(result.items.isEmpty)
 }
+
+@Test func itemBelowSizeFloorDropped() async throws {
+    let root = try Fixture.makeTree(["small/a.bin": 20_000, "big/b.bin": 200_000])
+    func floored(_ name: String) -> CleanupTarget {
+        var t = CleanupTarget(id: name, title: name, explanation: name, relativePath: "", category: .apps,
+                              defaultSelected: false, safety: .reviewRequired, absolutePath: root.appending(path: name).path)
+        t.minimumBytes = 100_000
+        return t
+    }
+    let targets = [floored("small"), floored("big")]
+    let result = await ScanService(baseTargets: { targets }, isOnBootVolume: { _ in true }).run()
+    #expect(result.items.map(\.id) == ["big"])
+}
+
+// Each source waits for the other to start: run one after the other, the first would time out.
+@Test func discoverySourcesRunConcurrently() async {
+    let a = DispatchSemaphore(value: 0), b = DispatchSemaphore(value: 0)
+    let met = Counter()
+    let first: @Sendable () -> [CleanupTarget] = { a.signal(); if b.wait(timeout: .now() + 5) == .success { met.increment() }; return [] }
+    let second: @Sendable () -> [CleanupTarget] = { b.signal(); if a.wait(timeout: .now() + 5) == .success { met.increment() }; return [] }
+    _ = await ScanService(baseTargets: { [] }, extraSources: [first, second]).run()
+    #expect(met.value == 2)
+}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func increment() { lock.withLock { count += 1 } }
+    var value: Int { lock.withLock { count } }
+}

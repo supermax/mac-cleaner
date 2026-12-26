@@ -2,11 +2,28 @@ import Foundation
 
 /// Overlap rules: one entry per path, outermost-only totals and Trash, and warnings from everything covered.
 public enum TargetSet {
-    static func components(_ path: String) -> [String] {
-        URL(fileURLWithPath: path).standardizedFileURL.pathComponents
+    /// A path in comparable form: the folders above the item are resolved through symlinks (so /var and
+    /// /private/var, or a linked folder, compare equal), and names are case-folded on a case-insensitive
+    /// volume. The item's own name is not resolved: moving a symlink moves only the link.
+    public static func canonicalComponents(_ path: String) -> [String] {
+        let url = URL(fileURLWithPath: path).standardizedFileURL
+        guard url.pathComponents.count > 1 else { return url.pathComponents }
+        let parent = url.deletingLastPathComponent()
+        var parentPath = parent.path
+        if let real = realpath(parentPath, nil) {
+            parentPath = String(cString: real)
+            free(real)
+        }
+        var parts = URL(fileURLWithPath: parentPath).pathComponents + [url.lastPathComponent]
+        let caseSensitive = (try? URL(fileURLWithPath: parentPath).resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?
+            .volumeSupportsCaseSensitiveNames ?? false
+        if !caseSensitive { parts = parts.map { $0.precomposedStringWithCanonicalMapping.lowercased() } }
+        return parts
     }
 
-    static func components(_ item: ScannedTarget) -> [String] { components(item.target.url.path) }
+    static func components(_ path: String) -> [String] { canonicalComponents(path) }
+
+    static func components(_ item: ScannedTarget) -> [String] { item.pathKey }
 
     /// True when `inner` lies strictly inside `outer`, compared by path components (`/a/b` is not inside `/a/bc`).
     static func isInside(_ inner: [String], _ outer: [String]) -> Bool {
@@ -38,6 +55,8 @@ public enum TargetSet {
             if let cutoff = target.selectOnlyIfUnchangedSince {
                 existing.selectOnlyIfUnchangedSince = min(existing.selectOnlyIfUnchangedSince ?? cutoff, cutoff)
             }
+            // A size floor applies only if every source asked for one.
+            existing.minimumBytes = target.minimumBytes.flatMap { new in existing.minimumBytes.map { min($0, new) } }
             if existing.safety == .reviewRequired { existing.defaultSelected = false }
             byPath[key] = existing
         }
@@ -177,5 +196,41 @@ public enum InUseProbe {
         }
         result.openProjects = open.sorted()
         return result
+    }
+}
+
+/// What the confirmation dialog shows and exactly what is then moved. Built when the user asks to move
+/// items, so an app or Unity project opened since the scan is named, and kept so later ticks can't
+/// change what this confirmation moves.
+public struct CleanupPlan: Sendable {
+    /// The outermost selected items. Only these are moved; anything inside them goes along.
+    public var items: [ScannedTarget] = []
+    public var warnings: [String] = []
+    public var uncheckedTitles: [String] = []
+    public var reviewRequiredCount = 0
+    public var bytes: Int64 = 0
+    public var isApproximate = false
+    public var needsMoveAnyway: Bool { !warnings.isEmpty || !uncheckedTitles.isEmpty }
+
+    public init() {}
+
+    public static func make(selected: [ScannedTarget], all: [ScannedTarget], running: [RunningApp],
+                            fileExists: (String) -> Bool = FileManager.default.fileExists(atPath:),
+                            probe: ([URL]) -> ProbeResult = { InUseProbe.openUnityProjects(under: $0) }) -> CleanupPlan {
+        let effective = TargetSet.effective(selected)
+        let covered = TargetSet.covered(selected: selected, all: all)
+        let appWarnings = RunningAppMatcher.warnings(for: covered.map(\.target), running: running, fileExists: fileExists)
+        let directories = effective.filter {
+            InUseProbe.shouldProbe($0.target) && (try? $0.target.url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+        }
+        let result = probe(directories.map(\.target.url))
+        var plan = CleanupPlan()
+        plan.items = effective
+        plan.warnings = Array(Set(appWarnings + result.openProjects)).sorted()
+        plan.uncheckedTitles = directories.filter { item in result.incomplete.contains { $0.path == item.target.url.path } }.map(\.target.title)
+        plan.reviewRequiredCount = covered.filter { $0.target.safety == .reviewRequired }.count
+        plan.bytes = TargetSet.totalBytes(effective)
+        plan.isApproximate = TargetSet.totalIsApproximate(effective)
+        return plan
     }
 }

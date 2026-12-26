@@ -15,11 +15,11 @@ private func makeApp(_ dir: URL, _ name: String, bundleID: String) throws -> URL
     return app
 }
 
-private func scanner(_ dir: URL, lastUsed: [String: Date], running: Set<String> = [], size: Int64 = 300_000_000,
+private func scanner(_ dir: URL, lastUsed: [String: Date], running: Set<String> = [],
                      isOnBootVolume: @escaping @Sendable (URL) -> Bool = { _ in true }) -> UnusedAppScanner {
     UnusedAppScanner(directories: [dir], now: now,
                      lastUsed: { url in lastUsed[url.deletingPathExtension().lastPathComponent] },
-                     size: { _ in size }, runningBundleIDs: running, isOnBootVolume: isOnBootVolume)
+                     runningBundleIDs: running, isOnBootVolume: isOnBootVolume)
 }
 
 @Test func unusedAppFlaggedAfter90Days() throws {
@@ -62,10 +62,12 @@ private func scanner(_ dir: URL, lastUsed: [String: Date], running: Set<String> 
     #expect(scanner(dir, lastUsed: ["Busy": daysAgo(400)], running: ["com.example.busy"]).scan().isEmpty)
 }
 
-@Test func smallAppIgnored() throws {
+// The app is measured once, by the scan; the size floor is applied to that measurement.
+@Test func idleAppCarriesSizeFloor() throws {
     let dir = try Fixture.makeTree(["Apps/": 0]).appending(path: "Apps")
     _ = try makeApp(dir, "Tiny", bundleID: "com.example.tiny")
-    #expect(scanner(dir, lastUsed: ["Tiny": daysAgo(400)], size: 1_000).scan().isEmpty)
+    let app = try #require(scanner(dir, lastUsed: ["Tiny": daysAgo(400)]).scan().first)
+    #expect(app.minimumBytes == 200_000_000)
 }
 
 @Test func appsSkipOtherVolumes() throws {
