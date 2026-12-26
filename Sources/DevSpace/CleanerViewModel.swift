@@ -14,6 +14,8 @@ final class CleanerViewModel: ObservableObject {
     @Published var cleanupResult = ""
     @Published var storagePressure: StoragePressure?
     @Published var trashSize: TrashSize?
+    /// Report-only findings (simulator runtimes, a large Trash). DevSpace never runs their commands.
+    @Published var insights: [Insight] = []
     private var hasCompletedInitialScan = false
     /// Increases with each scan, so an older scan finishing late can't overwrite a newer one.
     private var scanGeneration = 0
@@ -81,6 +83,7 @@ final class CleanerViewModel: ObservableObject {
         Task.detached(priority: .userInitiated) {
             let scan = await service.run()
             let results = scan.items
+            let insights = scan.insights
             let pressure = scan.pressure
             let trash = DiskScanner.trashSize()
             await MainActor.run {
@@ -90,6 +93,7 @@ final class CleanerViewModel: ObservableObject {
                 self.selection = SelectionReconciler.reconcile(current: self.selection, results: results, isInitialScan: !self.hasCompletedInitialScan)
                 self.storagePressure = pressure
                 self.trashSize = trash
+                self.insights = insights
                 self.hasCompletedInitialScan = true
                 self.isScanning = false
                 self.status = results.isEmpty ? "No known cleanup locations contain files." : "Found \(self.foundIsApproximate ? "about " : "")\(Self.formatter.string(fromByteCount: self.foundBytes)). Review the selections before cleaning."
@@ -151,6 +155,12 @@ final class CleanerViewModel: ObservableObject {
     func copyPath(_ item: ScannedTarget) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(item.target.url.path, forType: .string)
+    }
+
+    func copyToPasteboard(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        status = "Copied: \(text)"
     }
 
     func openTrash() {

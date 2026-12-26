@@ -11,6 +11,10 @@ DevSpace is a local, native macOS cleanup app for game developers. It discovers 
 - npm, Yarn, pnpm, NuGet, CocoaPods, SwiftPM, Cargo, pip, Go, and Homebrew caches.
 - Optional Docker, virtual-machine, emulator, and archive locations as **Review required** items.
 - The total size of your Downloads folder, shown for information only. DevSpace never moves Downloads to Trash; review it in Finder.
+- **Project build output** in your project folders (default `~/Git`, `~/Projects`, `~/Developer`, `~/Documents/GitHub`; change them in Settings): Unity `Library`/`Temp`/`obj`/`Logs`, `node_modules`, `.next`, `.build`, `.gradle`, Rust `target`. Items are ticked only when the project hasn't been touched for 30 days. Generic `build`, `dist`, `bin`, `obj`, `out` and Unity `Builds` are **Review required** and never ticked.
+- **Unused apps** (not opened for 90 days, over 200 MB, using Spotlight's "last opened" date) and **large old files** (over 1 GB, not opened or changed for 90 days) plus installers left in Downloads. All are **Review required**.
+- **Other things using space**: simulator runtimes and unavailable simulators, with the `xcrun simctl` command you could run yourself. DevSpace never runs these commands.
+- When one item is inside another, its size is counted once, and only the outer item is moved to Trash.
 
 Green **Regenerable cache** items are safe to remove after closing their owning apps; the only cost is re-download or rebuild time. Orange **Review required** items can contain important state and are never selected automatically.
 

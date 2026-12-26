@@ -19,6 +19,9 @@ struct ContentView: View {
                 ContentUnavailableView("Nothing to clean here", systemImage: "checkmark.circle", description: Text("The developer cache locations DevSpace checks are empty."))
             } else {
                 List {
+                    if !model.insights.isEmpty {
+                        InsightsSection(insights: model.insights, copy: model.copyToPasteboard)
+                    }
                     ForEach(model.items) { item in
                         CleanupRow(
                             item: item,
@@ -240,6 +243,70 @@ private struct CleanupRow: View {
         case .apps: .gray
         case .largeFiles: .purple
         case .cloud: .blue
+        }
+    }
+}
+
+
+/// "Other things using space": explained, never acted on. Commands are only copied, never run.
+private struct InsightsSection: View {
+    let insights: [Insight]
+    let copy: (String) -> Void
+    @State private var expanded = true
+    @State private var pending: Insight?
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            ForEach(insights) { insight in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(insight.title).fontWeight(.semibold)
+                        Spacer()
+                        if let bytes = insight.bytes {
+                            Text(CleanerViewModel.formatter.string(fromByteCount: bytes)).font(.headline.monospacedDigit())
+                        }
+                    }
+                    Text(insight.detail).font(.caption).foregroundStyle(.secondary)
+                    if let warning = insight.warning {
+                        Label(warning, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
+                    if let command = insight.command {
+                        HStack {
+                            Text(command).font(.caption.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+                            Spacer()
+                            Button("Copy command") {
+                                if insight.warning != nil { pending = insight } else { copy(command) }
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            Text("DevSpace never runs these commands. Copy one into Terminal only if you understand what it removes.")
+                .font(.caption2).foregroundStyle(.tertiary)
+        } label: {
+            Label("Other things using space", systemImage: "info.circle").font(.headline)
+        }
+        .sheet(item: $pending) { insight in
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Before you copy this command").font(.title3.weight(.semibold))
+                Label(insight.warning ?? "", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                if let preview = insight.previewCommand {
+                    Text("Try the preview first. It only lists what would be deleted:").font(.caption)
+                    Text(preview).font(.caption.monospaced()).textSelection(.enabled)
+                }
+                HStack {
+                    Spacer()
+                    Button("Cancel", role: .cancel) { pending = nil }
+                    if let preview = insight.previewCommand {
+                        Button("Copy Preview Command") { copy(preview); pending = nil }
+                    }
+                    Button("Copy Command") { if let command = insight.command { copy(command) }; pending = nil }
+                }
+            }
+            .padding(22)
+            .frame(width: 480)
         }
     }
 }

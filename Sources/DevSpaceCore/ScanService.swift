@@ -1,10 +1,5 @@
 import Foundation
 
-/// A report-only finding. Filled in by Task 13.
-public struct Insight: Identifiable, Sendable, Equatable {
-    public let id: String
-}
-
 public struct ScanResult: Sendable {
     public var items: [ScannedTarget]
     public var pressure: StoragePressure?
@@ -17,6 +12,7 @@ public struct ScanService: Sendable {
     private let baseTargets: @Sendable () -> [CleanupTarget]
     private let extraSources: [@Sendable () -> [CleanupTarget]]
     private let isOnBootVolume: @Sendable (URL) -> Bool
+    private let insights: @Sendable () -> [Insight]
 
     /// Most measurements running at once.
     static let concurrency = 4
@@ -25,9 +21,11 @@ public struct ScanService: Sendable {
         thresholds: StorageThresholds = .init(),
         baseTargets: @escaping @Sendable () -> [CleanupTarget] = { CleanupTarget.defaults + CleanupTarget.temporaryBuildArtifacts() },
         extraSources: [@Sendable () -> [CleanupTarget]] = [],
-        isOnBootVolume: @escaping @Sendable (URL) -> Bool = VolumeFilter.isOnBootVolume
+        isOnBootVolume: @escaping @Sendable (URL) -> Bool = VolumeFilter.isOnBootVolume,
+        insights: @escaping @Sendable () -> [Insight] = { [] }
     ) {
         self.isOnBootVolume = isOnBootVolume
+        self.insights = insights
         self.thresholds = thresholds
         self.baseTargets = baseTargets
         self.extraSources = extraSources
@@ -45,7 +43,8 @@ public struct ScanService: Sendable {
                 { ProjectArtifactScanner(roots: roots).scan() },
                 { UnusedAppScanner(runningBundleIDs: runningBundleIDs).scan() },
                 { LargeFileScanner(excluding: roots).scan() },
-            ])
+            ],
+            insights: { InsightProvider.collect() })
     }
 
     public func run() async -> ScanResult {
@@ -68,7 +67,7 @@ public struct ScanService: Sendable {
             return results
         }
         let items = measured.sorted { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.id < $1.id }
-        return ScanResult(items: items, pressure: DiskScanner.storagePressure(thresholds: thresholds), insights: [])
+        return ScanResult(items: items, pressure: DiskScanner.storagePressure(thresholds: thresholds), insights: insights())
     }
 
     private static func measure(_ target: CleanupTarget) -> ScannedTarget? {
