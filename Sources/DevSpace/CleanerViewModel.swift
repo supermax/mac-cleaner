@@ -15,6 +15,8 @@ final class CleanerViewModel: ObservableObject {
     @Published var storagePressure: StoragePressure?
     @Published var trashSize: TrashSize?
     private var hasCompletedInitialScan = false
+    /// Increases with each scan, so an older scan finishing late can't overwrite a newer one.
+    private var scanGeneration = 0
 
     init() { scan() }
 
@@ -41,6 +43,8 @@ final class CleanerViewModel: ObservableObject {
     }
 
     func scan() {
+        scanGeneration += 1
+        let generation = scanGeneration
         isScanning = true
         status = "Scanning local developer caches…"
         let service = ScanService()
@@ -50,6 +54,7 @@ final class CleanerViewModel: ObservableObject {
             let pressure = scan.pressure
             let trash = DiskScanner.trashSize()
             await MainActor.run {
+                guard generation == self.scanGeneration else { return }
                 self.items = results
                 // Read the selection now, at completion, so changes made during the scan are kept.
                 self.selection = SelectionReconciler.reconcile(current: self.selection, results: results, isInitialScan: !self.hasCompletedInitialScan)

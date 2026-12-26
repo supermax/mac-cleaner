@@ -14,6 +14,20 @@ DevSpace is a local, native macOS cleanup app for game developers. It discovers 
 
 Green **Regenerable cache** items are safe to remove after closing their owning apps; the only cost is re-download or rebuild time. Orange **Review required** items can contain important state and are never selected automatically.
 
+## Menu bar and low-storage alerts
+
+DevSpace keeps running in the menu bar after you close its window. The menu shows free space, the storage level, the last check, and the Trash size, with **Check now**, **Open DevSpace** and **Settings…**.
+
+- Free space is checked every 15 minutes (5–240, in Settings) and when the Mac wakes.
+- You get a notification when free space drops below **40 GB** ("Running short of storage") or **20 GB** ("Storage almost full"). It repeats at most every 12 hours for a warning and every 2 hours when urgent. After you free space past the threshold by a 2 GB margin, a new drop notifies again.
+- Once a day, a background scan updates how much reclaimable cache DevSpace found, which the notification mentions.
+- Clicking a notification opens DevSpace and scans again.
+- Scheduled checks only scan and notify. They never move anything to Trash.
+- If notifications are off, the menu bar says so and links to System Settings › Notifications.
+- **Launch at login** is in Settings.
+
+Notifications and launch at login need the installed app (`./scripts/install-app.sh`); they are off under `swift run`.
+
 ## Run
 
 ```bash

@@ -10,7 +10,9 @@ DevSpace is a local, native macOS cleanup assistant for game-development machine
   - `CleanupModels.swift` defines cleanup targets and their safety classification.
   - `DiskScanner.swift` measures on-disk allocated size.
   - `StoragePressure.swift` holds the free-space thresholds and levels.
-- `Sources/DevSpace/` is the SwiftUI app. `ContentView.swift` owns scanning, selection, running-app warnings, and cleanup UI.
+  - `MonitorPolicy.swift` decides when to notify (hysteresis, cooldowns, retry after a failed post). `MonitorRunner.swift` runs one check at a time. `MonitorSettings.swift` persists settings and monitor state.
+  - `ScanService.swift`, `SelectionReconciler.swift`, `RunningAppMatcher.swift`, `VolumeFilter.swift` and `FinderReveal.swift` cover scanning, selection after a rescan, running-app warnings, the boot-volume guard, and Reveal in Finder.
+- `Sources/DevSpace/` is the SwiftUI app: `CleanerViewModel.swift` (scan, selection, cleanup), `ContentView.swift` (window UI), `StorageMonitor.swift` + `NotificationService.swift` (background checks and alerts), `MenuBarView.swift`, `SettingsView.swift`.
 - `Tests/DevSpaceCoreTests/` holds Swift Testing tests for the core library (`swift test`).
 - `Resources/` contains the app icon and bundle metadata.
 - `scripts/build-app.sh` creates and signs `dist/DevSpace.app`. `scripts/install-app.sh` installs it; `scripts/test-install.sh` tests the installer.
@@ -22,6 +24,7 @@ DevSpace is a local, native macOS cleanup assistant for game-development machine
 - Regenerable caches may default to selected, but their description must explain what is recreated and the expected cost (download/build time).
 - Keep cleanup reversible: use `NSWorkspace.shared.recycle`; do not introduce permanent deletion.
 - Detect relevant running applications before cleanup and preserve the explicit confirmation dialog.
+- Scheduled runs may scan and notify but must never move items to Trash.
 - Temporary build-artifact discovery must stay narrowly scoped to known Unity/Xcode outputs inside the current user's temporary directory.
 
 ## Verification

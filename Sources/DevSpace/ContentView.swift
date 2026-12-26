@@ -3,7 +3,7 @@ import AppKit
 import DevSpaceCore
 
 struct ContentView: View {
-    @StateObject private var model = CleanerViewModel()
+    @ObservedObject var model: CleanerViewModel
 
     var body: some View {
         VStack(spacing: 0) {
