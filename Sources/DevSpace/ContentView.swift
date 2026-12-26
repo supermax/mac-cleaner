@@ -9,6 +9,10 @@ final class CleanerViewModel: ObservableObject {
     @Published var status = "Ready to scan your developer caches."
     @Published var showingConfirmation = false
     @Published var showingAbout = false
+    @Published var showingCleanupResult = false
+    @Published var cleanupResult = ""
+    @Published var storagePressure: StoragePressure?
+    private var hasCompletedInitialScan = false
 
     init() { scan() }
 
@@ -28,6 +32,11 @@ final class CleanerViewModel: ObservableObject {
             (.browsers, "Safari", ["safari"]),
             (.ide, "VS Code", ["visual studio code", "vscode"]),
             (.ide, "JetBrains IDE", ["jetbrains", "intellij", "rider", "pycharm", "webstorm", "clion"]),
+            (.aiAgents, "Codex", ["com.openai.codex", "codex"]),
+            (.aiAgents, "ChatGPT", ["chatgpt", "com.openai.chat"]),
+            (.aiAgents, "Claude", ["claude", "anthropic"]),
+            (.aiAgents, "Orca", ["orca", "stablyai"]),
+            (.aiAgents, "Cursor", ["cursor"]),
             (.containers, "Docker Desktop", ["docker"]),
             (.virtualMachines, "Parallels Desktop", ["parallels"]),
             (.virtualMachines, "VirtualBox", ["virtualbox"]),
@@ -51,17 +60,25 @@ final class CleanerViewModel: ObservableObject {
     }
 
     func scan() {
+        let previousSelection = selection
+        let shouldPreserveSelection = hasCompletedInitialScan
         isScanning = true
         status = "Scanning local developer caches…"
         Task.detached(priority: .userInitiated) {
             let targets = CleanupTarget.defaults + CleanupTarget.temporaryBuildArtifacts()
             let results = targets.compactMap { target -> ScannedTarget? in
-                let bytes = DiskScanner.size(of: target.url)
-                return bytes > 0 ? ScannedTarget(target: target, bytes: bytes) : nil
+                let measurement = DiskScanner.measure(of: target.url)
+                return measurement.bytes > 0 ? ScannedTarget(target: target, bytes: measurement.bytes, lastModified: measurement.lastModified) : nil
             }.sorted { $0.bytes > $1.bytes }
+            let pressure = DiskScanner.storagePressure()
             await MainActor.run {
                 self.items = results
-                self.selection = Set(results.filter { $0.target.defaultSelected }.map(\.id))
+                let availableIDs = Set(results.map(\.id))
+                self.selection = shouldPreserveSelection
+                    ? previousSelection.intersection(availableIDs)
+                    : Set(results.filter { $0.target.defaultSelected }.map(\.id))
+                self.storagePressure = pressure
+                self.hasCompletedInitialScan = true
                 self.isScanning = false
                 self.status = results.isEmpty ? "No known cleanup locations contain files." : "Found \(Self.formatter.string(fromByteCount: self.foundBytes)). Review the selections before cleaning."
             }
@@ -69,12 +86,28 @@ final class CleanerViewModel: ObservableObject {
     }
 
     func clean() {
-        let urls = selectedItems.map { $0.target.url }
+        let selected = selectedItems
+        let urls = selected.map { $0.target.url }
+        let selectedBytes = selected.reduce(0) { $0 + $1.bytes }
         guard !urls.isEmpty else { return }
-        NSWorkspace.shared.recycle(urls) { _, error in
+        NSWorkspace.shared.recycle(urls) { recycledURLs, error in
             DispatchQueue.main.async {
-                if let error { self.status = "Could not move every item to the Trash: \(error.localizedDescription)" }
-                else { self.status = "Moved \(Self.formatter.string(fromByteCount: self.selectedBytes)) to the Trash. Empty Trash to reclaim the disk space." }
+                let reportedPaths = recycledURLs.keys.map(\.path)
+                let movedPaths = Set(reportedPaths.isEmpty && error == nil ? urls.map(\.path) : reportedPaths)
+                let movedItems = selected.filter { movedPaths.contains($0.target.url.path) }
+                let movedBytes = movedItems.reduce(0) { $0 + $1.bytes }
+                let movedCount = movedItems.count
+                if movedCount == urls.count {
+                    let message = "Moved \(Self.formatter.string(fromByteCount: selectedBytes)) across \(movedCount) item\(movedCount == 1 ? "" : "s") to the Trash. Empty Trash to reclaim the disk space."
+                    self.status = message
+                    self.cleanupResult = message
+                } else {
+                    let errorDetail = error.map { " \($0.localizedDescription)" } ?? ""
+                    let message = "Moved \(movedCount) of \(urls.count) selected items (\(Self.formatter.string(fromByteCount: movedBytes))). \(urls.count - movedCount) item\(urls.count - movedCount == 1 ? "" : "s") remained in place.\(errorDetail)"
+                    self.status = message
+                    self.cleanupResult = message
+                }
+                self.showingCleanupResult = true
                 self.showingConfirmation = false
                 self.scan()
             }
@@ -93,6 +126,10 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if let pressure = model.storagePressure {
+                storagePressureBanner(pressure)
+                Divider()
+            }
             Divider()
             if model.isScanning && model.items.isEmpty {
                 Spacer(); ProgressView("Measuring folders…").controlSize(.large); Spacer()
@@ -129,6 +166,11 @@ struct ContentView: View {
         } message: {
             Text("DevSpace only scans the listed locations in your home folder. It never runs with administrator privileges and moves selected folders to the Trash rather than deleting them permanently.")
         }
+        .alert("Cleanup result", isPresented: $model.showingCleanupResult) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.cleanupResult)
+        }
     }
 
     private var header: some View {
@@ -162,6 +204,27 @@ struct ContentView: View {
                 .disabled(model.selection.isEmpty || model.isScanning)
         }
         .padding(18)
+    }
+
+    private func storagePressureBanner(_ pressure: StoragePressure) -> some View {
+        let available = CleanerViewModel.formatter.string(fromByteCount: pressure.availableBytes)
+        let total = CleanerViewModel.formatter.string(fromByteCount: pressure.totalBytes)
+        let (icon, title, detail, tint): (String, String, String, Color) = switch pressure.level {
+        case .normal: ("internaldrive", "Storage looks healthy", "\(available) available of \(total).", .green)
+        case .warning: ("exclamationmark.triangle.fill", "Storage is getting tight", "\(available) available of \(total). Review larger caches before your next build.", .orange)
+        case .urgent: ("exclamationmark.octagon.fill", "Low storage — clean up before building", "Only \(available) available of \(total). Clear selected caches and empty Trash before a large Unity/Xcode build.", .red)
+        }
+        return HStack(spacing: 10) {
+            Image(systemName: icon).foregroundStyle(tint).font(.title3)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 10)
+        .background(tint.opacity(0.08))
     }
 
     private var confirmationMessage: String {
@@ -206,6 +269,11 @@ private struct CleanupRow: View {
                         .foregroundStyle(item.target.safety == .regenerable ? .green : .orange)
                     Text(item.target.url.path).font(.caption2.monospaced()).foregroundStyle(.tertiary).lineLimit(1)
                 }
+                if let lastModified = item.lastModified {
+                    Text("Modified \(lastModified.formatted(.relative(presentation: .named)))")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
             }
             Spacer()
             Text(CleanerViewModel.formatter.string(fromByteCount: item.bytes)).font(.headline.monospacedDigit())
@@ -220,6 +288,7 @@ private struct CleanupRow: View {
         case .android: .green
         case .containers: .teal
         case .ide: .pink
+        case .aiAgents: .indigo
         case .packages: .yellow
         case .languages: .mint
         case .virtualMachines: .red

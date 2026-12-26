@@ -7,6 +7,7 @@ enum CleanupCategory: String, CaseIterable, Hashable, Identifiable, Sendable {
     case android = "Android"
     case containers = "Containers"
     case ide = "IDEs"
+    case aiAgents = "AI & agent apps"
     case packages = "Package caches"
     case languages = "Language tools"
     case virtualMachines = "Virtual machines"
@@ -22,6 +23,7 @@ enum CleanupCategory: String, CaseIterable, Hashable, Identifiable, Sendable {
         case .android: "antenna.radiowaves.left.and.right"
         case .containers: "shippingbox.fill"
         case .ide: "chevron.left.forwardslash.chevron.right"
+        case .aiAgents: "sparkles"
         case .packages: "shippingbox.fill"
         case .languages: "curlybraces"
         case .virtualMachines: "macbook.and.iphone"
@@ -37,6 +39,7 @@ enum CleanupCategory: String, CaseIterable, Hashable, Identifiable, Sendable {
         case .android: "green"
         case .containers: "teal"
         case .ide: "pink"
+        case .aiAgents: "indigo"
         case .packages: "yellow"
         case .languages: "mint"
         case .virtualMachines: "red"
@@ -110,6 +113,13 @@ struct CleanupTarget: Identifiable, Sendable {
         .init(id: "jetbrains-cache", title: "JetBrains IDE Cache", explanation: "Indexes and caches for Rider, IntelliJ, and other JetBrains tools. IDEs rebuild them.", relativePath: "Library/Caches/JetBrains", category: .ide, defaultSelected: true, safety: .regenerable),
         .init(id: "vscode-cache", title: "VS Code Cache", explanation: "Cached editor content and GPU data; extensions and settings are not included.", relativePath: "Library/Application Support/Code/Cache", category: .ide, defaultSelected: true, safety: .regenerable),
         .init(id: "vscode-cached-data", title: "VS Code Cached Data", explanation: "Regenerable Electron and extension cache data; settings and extensions are not included.", relativePath: "Library/Application Support/Code/CachedData", category: .ide, defaultSelected: true, safety: .regenerable),
+        .init(id: "codex-desktop-cache", title: "Codex Desktop Cache", explanation: "Cached workspace metadata and update downloads. Your account, conversations, projects, and local source folders are not included.", relativePath: "Library/Caches/com.openai.codex", category: .aiAgents, defaultSelected: true, safety: .regenerable),
+        .init(id: "codex-shared-cache", title: "Codex Shared Cache", explanation: "Cached Codex resources. The app recreates these files when required.", relativePath: "Library/Caches/Codex", category: .aiAgents, defaultSelected: true, safety: .regenerable),
+        .init(id: "chatgpt-helper-cache", title: "ChatGPT Desktop Cache", explanation: "Temporary ChatGPT helper cache. Your account, conversations, and uploaded files are not included.", relativePath: "Library/Caches/ChatGPTHelper", category: .aiAgents, defaultSelected: true, safety: .regenerable),
+        .init(id: "claude-desktop-cache", title: "Claude Desktop Cache", explanation: "Temporary Claude desktop cache and updater data. Your account, conversations, and projects are not included.", relativePath: "Library/Caches/com.anthropic.claudefordesktop", category: .aiAgents, defaultSelected: true, safety: .regenerable),
+        .init(id: "claude-cli-cache", title: "Claude CLI Package Cache", explanation: "Downloaded Node.js support files for Claude CLI. They are restored automatically when needed.", relativePath: "Library/Caches/claude-cli-nodejs", category: .aiAgents, defaultSelected: true, safety: .regenerable),
+        .init(id: "orca-cache", title: "Orca Cache", explanation: "Temporary Orca cache files. The app recreates them; workspace and account data are not included.", relativePath: "Library/Caches/com.stablyai.orca", category: .aiAgents, defaultSelected: true, safety: .regenerable),
+        .init(id: "cursor-compile-cache", title: "Cursor Compile Cache", explanation: "Cached Cursor runtime compilation output. Cursor recreates it automatically.", relativePath: "Library/Caches/cursor-compile-cache", category: .aiAgents, defaultSelected: true, safety: .regenerable),
         .init(id: "npm-cache", title: "npm Cache", explanation: "Downloaded Node package tarballs. npm fetches packages again on demand.", relativePath: ".npm", category: .packages, defaultSelected: true, safety: .regenerable),
         .init(id: "yarn-cache", title: "Yarn Cache", explanation: "Downloaded Yarn packages. Yarn restores them from lockfiles and registries.", relativePath: "Library/Caches/Yarn", category: .packages, defaultSelected: true, safety: .regenerable),
         .init(id: "pnpm-store", title: "pnpm Package Store", explanation: "Shared downloaded package content. pnpm recreates it on the next install.", relativePath: "Library/pnpm/store", category: .packages, defaultSelected: true, safety: .regenerable),
@@ -177,5 +187,6 @@ struct CleanupTarget: Identifiable, Sendable {
 struct ScannedTarget: Identifiable, Sendable {
     let target: CleanupTarget
     let bytes: Int64
+    let lastModified: Date?
     var id: String { target.id }
 }
