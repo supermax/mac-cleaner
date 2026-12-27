@@ -12,16 +12,25 @@ staging="$install_dir/.DevSpace.app.staging"
 previous="$install_dir/.DevSpace.app.previous"
 previous_old="$install_dir/.DevSpace.app.previous.old"
 failed="$install_dir/.DevSpace.app.failed"
+# One install at a time per install folder. Kept outside the folder so it never shows up there.
+lock_file="${DEVSPACE_LOCK_FILE:-${TMPDIR:-/tmp}/devspace-install-$(print -rn -- "${install_dir:A}" | shasum | cut -c1-16).lock}"
 
 die() { print -u2 "install-app: $1"; exit "${2:-1}"; }
 # Test hook: DEVSPACE_FAIL_AT=4a|4b|4c|5 makes that step fail. Used only by scripts/test-install.sh.
 hook() { [[ "${DEVSPACE_FAIL_AT:-}" != "$1" ]] }
-# Test hook: DEVSPACE_SIGNAL_AT=4b|4c|5 sends this script SIGTERM just before that step, like Ctrl-C.
+# Test hook: DEVSPACE_SIGNAL_AT=4b|4c|5 sends this script SIGTERM just before that step, like Ctrl-C;
+# 4a+|4b+|4c+ send it right after that step's rename, before its bookkeeping.
 interrupt_hook() { [[ "${DEVSPACE_SIGNAL_AT:-}" == "$1" ]] && kill -TERM $$; return 0 }
 verify() { codesign --verify --deep --strict "$1" >/dev/null 2>&1 }
 
 [[ -d "$source_app" ]] || die "No app at $source_app. Run ./scripts/build-app.sh first."
 [[ -d "$install_dir" ]] || die "Install folder $install_dir does not exist."
+
+# Held until this script exits (the kernel releases it even after kill -9), so a second run can't
+# recover or swap while this one is part-way through.
+zmodload zsh/system || die "zsh/system is unavailable."
+: >> "$lock_file" || die "Cannot create $lock_file"
+zsystem flock -t 0 "$lock_file" 2>/dev/null || die "Another DevSpace install is running. Wait for it to finish."
 
 # Recover from an earlier run that stopped part-way (e.g. kill -9, which no trap catches).
 # Killed after 4b: no installed app, the working one sits in .previous. Put it back first,
@@ -86,22 +95,36 @@ rollback() {
 
 # From here on, Ctrl-C, a closed terminal or a kill puts everything back.
 trap 'rollback interrupted' INT TERM HUP
+# A rename and its bookkeeping happen together: a signal arriving between them is held until both are done,
+# so rollback always knows exactly which renames happened.
+interrupted=0
+hold_signals() { trap 'interrupted=1' INT TERM HUP }
+release_signals() { trap 'rollback interrupted' INT TERM HUP; (( interrupted )) && rollback interrupted; return 0 }
 
 # 4a. Set aside the existing backup.
 if [[ -e "$previous" ]]; then
-  { hook 4a && mv "$previous" "$previous_old" } || rollback 4a
+  hold_signals
+  { hook 4a && mv "$previous" "$previous_old" } || { release_signals; rollback 4a }
+  interrupt_hook 4a+
   moved_old_backup=1
+  release_signals
 fi
 interrupt_hook 4b
 # 4b. Upgrade: move the installed app to the backup slot. First install: nothing to move.
 if (( ! first_install )); then
-  { hook 4b && mv "$app" "$previous" } || rollback 4b
+  hold_signals
+  { hook 4b && mv "$app" "$previous" } || { release_signals; rollback 4b }
+  interrupt_hook 4b+
   moved_installed=1
+  release_signals
 fi
 interrupt_hook 4c
 # 4c. Put the new build in place.
-{ hook 4c && mv "$staging" "$app" } || rollback 4c
+hold_signals
+{ hook 4c && mv "$staging" "$app" } || { release_signals; rollback 4c }
+interrupt_hook 4c+
 placed_new=1
+release_signals
 
 interrupt_hook 5
 # 5. Verify the installed copy.

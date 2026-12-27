@@ -4,6 +4,8 @@ public struct ScanResult: Sendable {
     public var items: [ScannedTarget]
     public var pressure: StoragePressure?
     public var insights: [Insight]
+    /// Measured once per scan and shared with the Trash insight. Nil when the scan doesn't measure it.
+    public var trash: TrashSize? = nil
 }
 
 /// Assembles every cleanup target and measures it. Used by the window and by background scans.
@@ -13,6 +15,7 @@ public struct ScanService: Sendable {
     private let extraSources: [@Sendable () -> [CleanupTarget]]
     private let isOnBootVolume: @Sendable (URL) -> Bool
     private let insights: @Sendable () async -> [Insight]
+    private let trash: @Sendable () -> TrashSize?
 
     /// Most measurements running at once.
     static let concurrency = 4
@@ -22,10 +25,12 @@ public struct ScanService: Sendable {
         baseTargets: @escaping @Sendable () -> [CleanupTarget] = { CleanupTarget.defaults + CleanupTarget.temporaryBuildArtifacts() },
         extraSources: [@Sendable () -> [CleanupTarget]] = [],
         isOnBootVolume: @escaping @Sendable (URL) -> Bool = VolumeFilter.isOnBootVolume,
-        insights: @escaping @Sendable () async -> [Insight] = { [] }
+        insights: @escaping @Sendable () async -> [Insight] = { [] },
+        trash: @escaping @Sendable () -> TrashSize? = { nil }
     ) {
         self.isOnBootVolume = isOnBootVolume
         self.insights = insights
+        self.trash = trash
         self.thresholds = thresholds
         self.baseTargets = baseTargets
         self.extraSources = extraSources
@@ -50,11 +55,14 @@ public struct ScanService: Sendable {
                 // Dated cloud folders that hold no cloud files at all, offered for review (they are small).
                 { CloudStorageScanner.discoverProviders().compactMap { CloudStorageScanner.possiblyOldTarget(for: $0) } },
             ],
-            insights: { includeInsights ? await InsightProvider.collect() : [] })
+            insights: { includeInsights ? await InsightProvider.collect(includesTrash: false) : [] },
+            // The window shows the Trash size; the background scan doesn't need it.
+            trash: { includeInsights ? DiskScanner.trashSize() : nil })
     }
 
     public func run() async -> ScanResult {
         async let insightList = insights()
+        async let trashSize = Task.detached(priority: .utility) { [trash] in trash() }.value
         // Discovery sources walk different folders, so they run side by side; results keep source order.
         let sources = [baseTargets] + extraSources
         let found = await withTaskGroup(of: (Int, [CleanupTarget]).self) { group in
@@ -82,7 +90,10 @@ public struct ScanService: Sendable {
             return results
         }
         let items = measured.sorted { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.id < $1.id }
-        return ScanResult(items: items, pressure: DiskScanner.storagePressure(thresholds: thresholds), insights: await insightList)
+        let trashMeasured = await trashSize
+        var insightsFound = await insightList
+        if let trashMeasured, let insight = InsightProvider.trash(trashMeasured) { insightsFound.append(insight) }
+        return ScanResult(items: items, pressure: DiskScanner.storagePressure(thresholds: thresholds), insights: insightsFound, trash: trashMeasured)
     }
 
     private static func measure(_ target: CleanupTarget) -> ScannedTarget? {

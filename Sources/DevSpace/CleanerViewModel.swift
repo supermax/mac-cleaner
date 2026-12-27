@@ -95,6 +95,8 @@ final class CleanerViewModel: ObservableObject {
         isPreparingCleanup = true
         let selected = selectedItems
         let all = items
+        let selectionAtStart = selection
+        let generationAtStart = scanGeneration
         let running = NSWorkspace.shared.runningApplications.compactMap { app -> RunningApp? in
             guard let bundleID = app.bundleIdentifier else { return nil }
             return RunningApp(bundleID: bundleID, name: app.localizedName)
@@ -102,8 +104,14 @@ final class CleanerViewModel: ObservableObject {
         Task.detached(priority: .userInitiated) {
             let plan = CleanupPlan.make(selected: selected, all: all, running: running)
             await MainActor.run {
-                self.plan = plan
                 self.isPreparingCleanup = false
+                // The confirmation must show what is ticked now: if the ticks or the list changed while it was
+                // being prepared, it's stale. Don't show it; the user clicks again.
+                guard self.selection == selectionAtStart, self.scanGeneration == generationAtStart else {
+                    self.status = "The selection changed while the confirmation was being prepared. Click Move to Trash again."
+                    return
+                }
+                self.plan = plan
                 self.showingConfirmation = true
             }
         }
@@ -125,7 +133,7 @@ final class CleanerViewModel: ObservableObject {
             let results = scan.items
             let insights = scan.insights
             let pressure = scan.pressure
-            let trash = DiskScanner.trashSize()
+            let trash = scan.trash // measured once by the scan, shared with the Trash insight
             await MainActor.run {
                 guard generation == self.scanGeneration else { return }
                 self.items = results
@@ -147,6 +155,8 @@ final class CleanerViewModel: ObservableObject {
         let selected = plan.items
         let urls = selected.map { $0.target.url }
         let selectedBytes = plan.bytes
+        // Everything listed now, so items inside a moved folder can be found after the move.
+        let listedBefore = items
         plan = CleanupPlan()
         guard !urls.isEmpty else { return }
         NSWorkspace.shared.recycle(urls) { recycledURLs, error in
@@ -154,8 +164,9 @@ final class CleanerViewModel: ObservableObject {
                 let reportedPaths = recycledURLs.keys.map(\.path)
                 let movedPaths = Set(reportedPaths.isEmpty && error == nil ? urls.map(\.path) : reportedPaths)
                 let movedItems = selected.filter { movedPaths.contains($0.target.url.path) }
-                // A moved item that comes back later (a cache rebuilt) starts from its default again.
-                for item in movedItems { self.userChoices[item.id] = nil }
+                // A moved item that comes back later (a cache rebuilt) starts from its default again, and so does
+                // every listed item inside it, which moved along.
+                for id in SelectionReconciler.choicesToReset(moved: movedItems, listed: listedBefore) { self.userChoices[id] = nil }
                 let movedBytes = movedItems.reduce(0) { $0 + $1.bytes }
                 let movedCount = movedItems.count
                 if movedCount == urls.count {

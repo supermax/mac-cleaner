@@ -37,3 +37,11 @@ private func item(_ id: String, selected: Bool) -> ScannedTarget {
     #expect(SelectionReconciler.reconcile(userChoices: [:], results: [report]) == [])
     #expect(SelectionReconciler.reconcile(userChoices: ["downloads": true], results: [report]) == [])
 }
+
+// PR #2 round 2: items listed inside a moved folder moved with it, so their remembered choices are cleared too.
+@Test func choicesResetForMovedItemsAndTheirContents() {
+    let outer = item("DevSpaceTest/Caches", selected: true)
+    let inner = item("DevSpaceTest/Caches/inner", selected: false)
+    let other = item("DevSpaceTest/Other", selected: false)
+    #expect(SelectionReconciler.choicesToReset(moved: [outer], listed: [outer, inner, other]) == [outer.id, inner.id])
+}

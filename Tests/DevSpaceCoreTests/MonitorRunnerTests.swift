@@ -102,3 +102,25 @@ private func makeRunner(recorder: Recorder, gate: Gate? = nil, result: Result<Vo
     #expect(outcome.available == nil && outcome.level == nil && outcome.posted == nil)
     #expect(await recorder.posts.isEmpty)
 }
+
+// PR #2 round 2: with alerts turned off, checks still track the level (so recovery is seen) but never post,
+// and a held-back alert is neither delivered nor owed.
+@Test func mutedCheckTracksLevelWithoutPosting() async {
+    let recorder = Recorder()
+    let runner = MonitorRunner(
+        state: MonitorState(),
+        thresholds: { StorageThresholds() },
+        readAvailable: { 15 * GB },
+        post: { level, _ in await recorder.post(level); return .success(()) },
+        save: { await recorder.save($0) },
+        isMuted: { true },
+        now: { Date(timeIntervalSince1970: 1_800_000_000) })
+    let outcome = await runner.check(ignoreBackoff: false)
+    #expect(outcome.posted == nil)
+    #expect(outcome.level == .urgent)
+    #expect(await recorder.posts.isEmpty)
+    let state = await runner.currentState
+    #expect(state.observedLevel == .urgent)
+    #expect(state.lastUrgentNotification == nil)
+    #expect(state.pendingLevel == nil)
+}

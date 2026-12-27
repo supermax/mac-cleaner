@@ -26,9 +26,10 @@ make_build A; make_build B; make_build C
 ditto "$work/A/DevSpace.app" "$work/broken/DevSpace.app"
 print extra > "$work/broken/DevSpace.app/Contents/Resources/added-after-signing.txt"
 
+lock_file="$work/install.lock"
 install_from() { # dir build [fail-step] [signal-step]
   DEVSPACE_INSTALL_DIR="$1" DEVSPACE_SOURCE_APP="$work/$2/DevSpace.app" DEVSPACE_NO_OPEN=1 DEVSPACE_FAIL_AT="${3:-}" \
-    DEVSPACE_SIGNAL_AT="${4:-}" "$installer" >"$work/last.log" 2>&1
+    DEVSPACE_SIGNAL_AT="${4:-}" DEVSPACE_LOCK_FILE="$lock_file" "$installer" >"$work/last.log" 2>&1
 }
 
 check() { # name condition-description result
@@ -88,6 +89,23 @@ for outcome in fail succeed; do
   fi
   check "recoversAfterKillBetweenSwapSteps[$outcome]" "rc=$rc, contents: $(listing $k)" $ok
 done
+
+# interruptRightAfterRenameRestores: a signal arriving between a rename and its bookkeeping still rolls back fully.
+for step in 4a+ 4b+ 4c+; do
+  install_from "$d" A "" "$step"; rc=$?
+  [[ $rc != 0 && $(tree_hash "$d/DevSpace.app") == $(tree_hash "$work/C/DevSpace.app") && $(tree_hash "$d/.DevSpace.app.previous") == $(tree_hash "$work/B/DevSpace.app") && $(listing "$d") == ".DevSpace.app.previous DevSpace.app " ]]; ok=$?
+  check "interruptRightAfterRenameRestores[$step]" "rc=$rc, contents: $(listing $d)" $ok
+done
+
+# concurrentInstallRefused: while another install holds the lock, nothing is touched.
+before=$(tree_hash "$d")
+: >> "$lock_file"; zsh -c 'zmodload zsh/system; zsystem flock "$1" && sleep 5' _ "$lock_file" &
+holder=$!
+sleep 0.5
+install_from "$d" A; rc=$?
+kill $holder 2>/dev/null; wait $holder 2>/dev/null
+[[ $rc != 0 && $(tree_hash "$d") == "$before" ]]; ok=$?
+check concurrentInstallRefused "rc=$rc, contents: $(listing $d)" $ok
 
 # brokenStagedSignatureStops
 before=$(tree_hash "$d")

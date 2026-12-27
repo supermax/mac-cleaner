@@ -52,6 +52,8 @@ public struct ProjectArtifactScanner: Sendable {
     public let maxSourceEntries: Int
     private let isCaseSensitive: @Sendable (URL) -> Bool
     private let isOnBootVolume: @Sendable (URL) -> Bool
+    /// Tests only: accept roots in the temporary folder, where fixtures live. See `refusalReason`.
+    var allowsTemporaryRoots = false
 
     /// Whether the volume holding `url` tells names apart by case.
     public static func volumeIsCaseSensitive(_ url: URL) -> Bool {
@@ -82,17 +84,21 @@ public struct ProjectArtifactScanner: Sendable {
 
     /// Folders that hold app or system data rather than projects. App-managed node_modules there
     /// would otherwise be offered as rebuildable.
-    static let systemFolders = ["/System", "/Library", "/Applications", "/opt", "/usr", "/bin", "/sbin", "/private", "/cores"]
-    /// The same, for a root after its symlinks are resolved. /private itself isn't listed here because the
-    /// temporary folder lives in it; its system parts are.
-    static let resolvedSystemFolders = ["/System", "/Library", "/Applications", "/opt", "/usr", "/bin", "/sbin", "/cores",
-                                        "/private/etc", "/private/var/db", "/private/var/root", "/private/var/vm"]
+    /// Checked as typed and again after resolving symlinks. /private covers /var, /tmp and /etc, which are links
+    /// into it, and the per-user temporary folders in /private/var/folders.
+    static let systemFolders = ["/System", "/Library", "/Applications", "/opt", "/usr", "/bin", "/sbin", "/private", "/cores",
+                                "/var", "/tmp", "/etc"]
 
     /// Why `root` can't be a project folder, or nil if it can. Refused: the disk root, system folders, the home
     /// folder and its parents (the walk would reach ~/Library), and ~/Library itself. The root is checked as
     /// typed and again after resolving its symlinks, compared the way the disk compares names (case-folded on
     /// a case-insensitive disk), so a link into ~/Library or a different spelling of it is refused too.
     public static func refusalReason(for root: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String? {
+        refusalReason(for: root, home: home, allowsTemporary: false)
+    }
+
+    /// `allowsTemporary` is for tests only (their fixtures live in the temporary folder); the app never sets it.
+    static func refusalReason(for root: URL, home: URL, allowsTemporary: Bool) -> String? {
         func starts(_ parts: [String], _ base: [String]) -> Bool { parts.count >= base.count && Array(parts.prefix(base.count)) == base }
         func resolved(_ url: URL) -> [String] {
             var path = url.standardizedFileURL.path
@@ -103,11 +109,13 @@ public struct ProjectArtifactScanner: Sendable {
         let systemReason = "\(root.path) holds system or app files, not projects."
         let lexical = root.standardizedFileURL.pathComponents
         if lexical.count <= 1 { return disk }
-        if systemFolders.contains(where: { starts(lexical, URL(fileURLWithPath: $0).pathComponents) }) { return systemReason }
-
         let parts = resolved(root)
         if parts.count <= 1 { return disk }
-        if resolvedSystemFolders.contains(where: { starts(parts, TargetSet.canonicalComponents($0)) }) { return systemReason }
+        let testFixture = allowsTemporary && starts(parts, resolved(FileManager.default.temporaryDirectory))
+        if !testFixture {
+            if systemFolders.contains(where: { starts(lexical, URL(fileURLWithPath: $0).pathComponents) }) { return systemReason }
+            if systemFolders.contains(where: { starts(parts, resolved(URL(fileURLWithPath: $0))) }) { return systemReason }
+        }
         let homeParts = resolved(home)
         if starts(homeParts, parts) { return "Choose the folder that holds your projects, not your whole home folder." }
         let library = TargetSet.canonicalComponents(URL(fileURLWithPath: homeParts.joined(separator: "/").replacingOccurrences(of: "//", with: "/")).appending(path: "Library").path)
@@ -116,7 +124,7 @@ public struct ProjectArtifactScanner: Sendable {
     }
 
     /// The configured roots that are allowed (see `refusalReason`).
-    public var acceptedRoots: [URL] { roots.filter { Self.refusalReason(for: $0, home: home) == nil } }
+    public var acceptedRoots: [URL] { roots.filter { Self.refusalReason(for: $0, home: home, allowsTemporary: allowsTemporaryRoots) == nil } }
 
     public func scan() -> [CleanupTarget] {
         var found: [String: CleanupTarget] = [:]
@@ -146,12 +154,13 @@ public struct ProjectArtifactScanner: Sendable {
 
         var artifactNames = Set<String>()
         if !kinds.isEmpty {
-            let active = lastActive(project: dir, markers: children.filter { markerNames.contains($0.lastPathComponent) || $0.lastPathComponent.hasSuffix(".xcodeproj") || $0.lastPathComponent.hasSuffix(".csproj") }, root: root)
             // On a case-sensitive disk only the listed spellings match: a source folder named "Target" is not Rust output.
             let exactCase = isCaseSensitive(dir)
             func matches(_ candidates: [String], _ name: String) -> Bool {
                 candidates.contains { exactCase ? $0 == name : $0.caseInsensitiveCompare(name) == .orderedSame }
             }
+            // This project's build output, found first so the recent-edit check skips exactly these folders.
+            var matched: [(kind: Kind, child: URL, regenerable: Bool, review: Bool)] = []
             for kind in kinds {
                 for child in children {
                     let values = try? child.resourceValues(forKeys: Set(keys))
@@ -159,20 +168,24 @@ public struct ProjectArtifactScanner: Sendable {
                     let name = child.lastPathComponent
                     let regenerable = matches(kind.regenerable, name)
                     let review = matches(kind.reviewRequired, name)
-                    guard regenerable || review else { continue }
-                    artifactNames.insert(name)
-                    let path = child.path
-                    let target = makeTarget(child, project: dir, kind: kind, regenerable: regenerable && !review, lastActive: active)
-                    guard let existing = found[path] else {
-                        order.append(path)
-                        found[path] = target
-                        continue
-                    }
-                    // Two kinds claim the folder: the stricter one's wording wins (review-required stays so), and both
-                    // kinds' running-app and in-use checks are kept.
-                    let stricterFirst = target.safety == .reviewRequired && existing.safety == .regenerable ? [target, existing] : [existing, target]
-                    found[path] = TargetSet.merge(stricterFirst).first
+                    if regenerable || review { matched.append((kind, child, regenerable, review)) }
                 }
+            }
+            artifactNames = Set(matched.map { $0.child.lastPathComponent })
+            let markers = children.filter { markerNames.contains($0.lastPathComponent) || $0.lastPathComponent.hasSuffix(".xcodeproj") || $0.lastPathComponent.hasSuffix(".csproj") }
+            let active = lastActive(project: dir, markers: markers, artifacts: Set(matched.map { $0.child.standardizedFileURL.path }), root: root)
+            for (kind, child, regenerable, review) in matched {
+                let path = child.path
+                let target = makeTarget(child, project: dir, kind: kind, regenerable: regenerable && !review, lastActive: active)
+                guard let existing = found[path] else {
+                    order.append(path)
+                    found[path] = target
+                    continue
+                }
+                // Two kinds claim the folder: the stricter one's wording wins (review-required stays so), and both
+                // kinds' running-app and in-use checks are kept.
+                let stricterFirst = target.safety == .reviewRequired && existing.safety == .regenerable ? [target, existing] : [existing, target]
+                found[path] = TargetSet.merge(stricterFirst).first
             }
         }
 
@@ -189,33 +202,45 @@ public struct ProjectArtifactScanner: Sendable {
 
     /// Newest of the nearest .git/HEAD and .git/index, and the marker files.
     /// The artifact's own newest change is applied after measuring (see `selectOnlyIfUnchangedSince`).
-    /// Newest change to any file in the project outside its build output, .git and hidden folders, or nil
-    /// when the project has more than `maxSourceEntries` entries (then idleness can't be established).
-    private func newestSourceChange(project: URL) -> Date?? {
-        let skipped = Set([Self.unity, Self.node, Self.swift, Self.gradle, Self.rust, Self.dotnet]
-            .flatMap { $0.regenerable + $0.reviewRequired }.map { $0.lowercased() })
+    /// Folders never holding source at any depth: installed packages. Other build-output names (bin, obj, target,
+    /// build…) are skipped only where they are this project's own output, since src/bin is source.
+    static let dependencyFolderNames: Set<String> = ["node_modules"]
+
+    /// Newest change to any file in the project outside `artifacts` (this project's build output), installed
+    /// packages and hidden folders. nil (idleness can't be established) when the project has more than
+    /// `maxSourceEntries` entries or anything in it can't be listed or read.
+    private func newestSourceChange(project: URL, artifacts: Set<String>) -> Date?? {
+        final class Failed: @unchecked Sendable { var value = false }
+        let failed = Failed()
         let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey]
-        guard let walker = FileManager.default.enumerator(at: project, includingPropertiesForKeys: keys, options: []) else { return .some(nil) }
+        guard let walker = FileManager.default.enumerator(at: project, includingPropertiesForKeys: keys, options: [],
+                                                          errorHandler: { _, _ in failed.value = true; return false }) else { return nil }
         var newest: Date?
         var entries = 0
         while let url = walker.nextObject() as? URL {
             entries += 1
-            if entries > maxSourceEntries { return nil }
+            if entries > maxSourceEntries || failed.value { return nil }
             let name = url.lastPathComponent
-            guard let values = try? url.resourceValues(forKeys: Set(keys)) else { continue }
-            if values.isDirectory == true, values.isSymbolicLink != true,
-               name.hasPrefix(".") || skipped.contains(name.lowercased()) {
-                walker.skipDescendants()
-                continue
+            var fresh = url
+            fresh.removeAllCachedResourceValues()
+            guard let values = try? fresh.resourceValues(forKeys: Set(keys)) else { return nil }
+            if values.isDirectory == true, values.isSymbolicLink != true {
+                if name.hasPrefix(".") || Self.dependencyFolderNames.contains(name) || artifacts.contains(url.standardizedFileURL.path) {
+                    walker.skipDescendants()
+                    continue
+                }
+                // A folder that can't be listed may hide recent edits.
+                if (try? FileManager.default.contentsOfDirectory(atPath: url.path)) == nil { return nil }
             }
             if let date = values.contentModificationDate, newest.map({ date > $0 }) ?? true { newest = date }
         }
+        if failed.value { return nil }
         return .some(newest)
     }
 
-    private func lastActive(project: URL, markers: [URL], root: URL) -> Date? {
+    private func lastActive(project: URL, markers: [URL], artifacts: Set<String>, root: URL) -> Date? {
         // Editing an existing file changes neither its folder nor .git, so source files count too.
-        guard case .some(let sourceChange) = newestSourceChange(project: project) else { return nil }
+        guard case .some(let sourceChange) = newestSourceChange(project: project, artifacts: artifacts) else { return nil }
         var candidates = markers
         var dir = project
         while true {
@@ -240,7 +265,7 @@ public struct ProjectArtifactScanner: Sendable {
         if let lastActive {
             explanation += " Last active \(lastActive.formatted(.relative(presentation: .named)))."
         } else if regenerable {
-            explanation += " Not ticked: the project is too large to check for recent edits."
+            explanation += " Not ticked: couldn't check the project for recent edits (it is too large, or part of it can't be read)."
         }
         var target = CleanupTarget(
             id: "project:\(artifact.path)",

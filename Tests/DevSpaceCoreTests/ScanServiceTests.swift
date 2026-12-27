@@ -136,3 +136,18 @@ private final class Counter: @unchecked Sendable {
     let result = await ScanService(baseTargets: { targets }, isOnBootVolume: { _ in true }).run()
     #expect(result.items.map(\.id) == ["app"])
 }
+
+@Test func trashMeasuredOnceAndShared() async {
+    let calls = Counter()
+    let service = ScanService(baseTargets: { [] }, trash: { calls.increment(); return .bytes(5_000_000_000) })
+    let result = await service.run()
+    #expect(calls.value == 1)
+    #expect(result.trash == .bytes(5_000_000_000))
+    #expect(result.insights.contains { $0.id == "trash" })
+}
+
+@Test func noTrashMeasurementMeansNoTrashInsight() async {
+    let result = await ScanService(baseTargets: { [] }).run()
+    #expect(result.trash == nil)
+    #expect(!result.insights.contains { $0.id == "trash" })
+}

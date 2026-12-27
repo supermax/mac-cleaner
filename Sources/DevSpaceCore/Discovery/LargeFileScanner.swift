@@ -39,12 +39,34 @@ public struct LargeFileScanner: Sendable {
         self.isOnBootVolume = isOnBootVolume
     }
 
+    /// `url` with every symlink resolved, case-folded on a case-insensitive volume.
+    static func resolvedComponents(_ url: URL) -> [String] {
+        let real = realComponents(url)
+        return TargetSet.canonicalComponents(URL(fileURLWithPath: "/").appending(path: real.dropFirst().joined(separator: "/")).path)
+    }
+
+    static func realComponents(_ url: URL) -> [String] {
+        var path = url.standardizedFileURL.path
+        if let real = realpath(path, nil) { path = String(cString: real); free(real) }
+        return URL(fileURLWithPath: path).pathComponents
+    }
+
+    /// A walked folder's components in resolved form: the walk doesn't follow symlinks, so below the root
+    /// only the root's own resolution (and case folding) applies.
+    static func resolved(_ components: [String], root: [String], resolvedRoot: [String], foldsCase: Bool) -> [String] {
+        guard components.starts(with: root) else { return components }
+        let below = components.dropFirst(root.count).map { foldsCase ? $0.precomposedStringWithCanonicalMapping.lowercased() : $0 }
+        return resolvedRoot + below
+    }
+
     public func scan() -> [CleanupTarget] {
         let cutoff = now.addingTimeInterval(-Double(minimumIdleDays) * 86_400)
         let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .isPackageKey,
                                       .totalFileAllocatedSizeKey, .fileSizeKey, .contentModificationDateKey, .contentAccessDateKey]
         let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.pathComponents
-        let excluded = excluding.map { $0.standardizedFileURL.pathComponents }
+        // Excluded folders (project roots) are compared resolved and case-folded like the disk compares names,
+        // so a project folder configured through a symlink or in another case is still excluded.
+        let excluded = excluding.map { Self.resolvedComponents($0) }
         let downloadsPath = downloads.standardizedFileURL.pathComponents
         var seen = Set<String>()
         var targets: [CleanupTarget] = []
@@ -52,8 +74,10 @@ public struct LargeFileScanner: Sendable {
 
         for root in roots where isOnBootVolume(root) {
             let rootComponents = root.standardizedFileURL.pathComponents
+            let resolvedRoot = Self.resolvedComponents(root)
+            let foldsCase = !ProjectArtifactScanner.volumeIsCaseSensitive(root)
             // A root that is, or lies inside, an excluded folder (a project folder) isn't searched at all.
-            if excluded.contains(where: { rootComponents.starts(with: $0) }) { continue }
+            if excluded.contains(where: { resolvedRoot.starts(with: $0) }) { continue }
             guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: [.skipsPackageDescendants]) else { continue }
             while let url = walker.nextObject() as? URL {
                 entries += 1
@@ -68,7 +92,7 @@ public struct LargeFileScanner: Sendable {
                         || name.hasPrefix(".") || Self.skippedFolderNames.contains(name)
                         || (name == "Library" && (parent == home || parent == rootComponents))
                         || values.isPackage == true
-                        || excluded.contains { components.starts(with: $0) }
+                        || excluded.contains { Self.resolved(components, root: rootComponents, resolvedRoot: resolvedRoot, foldsCase: foldsCase).starts(with: $0) }
                         || !isOnBootVolume(url)
                     if skip { walker.skipDescendants() }
                     continue

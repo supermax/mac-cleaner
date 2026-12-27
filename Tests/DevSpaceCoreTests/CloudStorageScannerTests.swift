@@ -332,11 +332,11 @@ private func evict(_ urls: [URL], status: (URL) -> CloudStatusRead, enumerate: C
 }
 
 @Test func packageHiddenFolderIsChecked() throws {
-    let root = try Fixture.makeTree(["App.app/.hidden/x.bin": 1_000])
+    let root = try Fixture.makeTree(["App.app/.hidden/x.bin": 1_000, "App.app/.tmp/y.bin": 1_000])
     let pkg = root.appending(path: "App.app")
-    // Every file inside a package is read, hidden folders included (a drive's own root skips them).
-    #expect(CloudStorageScanner.enumerate(pkg, skipsTopLevelHidden: false).files.map(\.lastPathComponent) == ["x.bin"])
-    #expect(CloudStorageScanner.enumerate(pkg, skipsTopLevelHidden: true).files.isEmpty)
+    // Every file inside a package is read, hidden folders included (a drive's own root skips only its scratch folders).
+    #expect(Set(CloudStorageScanner.enumerate(pkg, skipsTopLevelHidden: false).files.map(\.lastPathComponent)) == ["x.bin", "y.bin"])
+    #expect(CloudStorageScanner.enumerate(pkg, skipsTopLevelHidden: true).files.map(\.lastPathComponent) == ["x.bin"])
     let hidden = pkg.appending(path: ".hidden")
     try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: hidden.path)
     defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hidden.path) }
@@ -446,4 +446,56 @@ private final class Counter: @unchecked Sendable {
     private var count = 0
     func increment() { lock.withLock { count += 1 } }
     var value: Int { lock.withLock { count } }
+}
+
+// PR #2 round 2: only Google Drive keeps an older sign-in's folder with a date in its name.
+@Test func datedSuffixOnlyForGoogleDrive() throws {
+    let home = try Fixture.makeTree([
+        "Library/CloudStorage/OneDrive-Personal (01-03-2026 09:08)/": 0,
+        "Library/CloudStorage/GoogleDrive-me (01-03-2026 09:08)/": 0,
+    ])
+    let providers = CloudStorageScanner.discoverProviders(home: home)
+    #expect(providers.first { $0.name == "OneDrive" }?.hasDatedSuffix == false)
+    #expect(providers.first { $0.name == "GoogleDrive" }?.hasDatedSuffix == true)
+}
+
+// A Finder file with cloud metadata (or an unreadable one) means the dated folder isn't proven unused.
+@Test func datedFolderProbeReadsFinderFiles() throws {
+    let name = "GoogleDrive-me (01-03-2026 09:08)"
+    let root = try Fixture.makeTree(["\(name)/a": 1, "\(name)/.DS_Store": 1])
+    let local = CloudStatusRead.notCloud(localBytes: 1)
+    let dated = provider(root.appending(path: name))
+    let plain: @Sendable (URL) -> CloudStatusRead = { _ in .notCloud(localBytes: 0) }
+    #expect(CloudStorageScanner.possiblyOldTarget(for: dated, status: statuses(["a": local, ".DS_Store": pending]), directoryStatus: plain) == nil)
+    #expect(CloudStorageScanner.possiblyOldTarget(for: dated, status: statuses(["a": local, ".DS_Store": unreadable]), directoryStatus: plain) == nil)
+    #expect(CloudStorageScanner.possiblyOldTarget(for: dated, status: statuses(["a": local, ".DS_Store": local]), directoryStatus: plain) != nil)
+}
+
+@Test func evictorSkipsItemWhoseTypeCannotBeRead() {
+    let missing = URL(fileURLWithPath: "/nonexistent-\(UUID().uuidString)/F")
+    let (result, called) = evict([missing], status: { _ in uploaded })
+    #expect(called.isEmpty)
+    #expect(result.skipped.count == 1)
+}
+
+// Shared content Google Drive keeps in .shortcut-targets-by-id is real and counted; its scratch folders aren't.
+@Test func sharedHiddenFolderCountedScratchSkipped() throws {
+    let root = try Fixture.makeTree(["a": 1, ".shortcut-targets-by-id/s/f": 1, ".tmp/t": 1, ".Trash/x": 1])
+    let local = CloudStatusRead.notCloud(localBytes: MB)
+    let r = try report(root, ["a": local, "f": local, "t": local, "x": local])
+    #expect(r.localCount == 2)
+}
+
+@Test func packageListingIncludesNestedPackages() throws {
+    let root = try Fixture.makeTree(["Outer.app/Contents/Inner.app/Contents/x.bin": 1, "Outer.app/Contents/y.bin": 1])
+    let listing = CloudStorageScanner.enumerate(root.appending(path: "Outer.app"), skipsTopLevelHidden: false, collapsesPackages: false)
+    #expect(listing.packages.map(\.lastPathComponent) == ["Inner.app"])
+}
+
+// A nested package's own flags count: pending or unknown there blocks the outer package.
+@Test func nestedPackageStatusBlocksOuter() {
+    let up = CloudFileStatus.downloaded(localBytes: 9, upload: .uploaded)
+    let nestedUnknown = PackageMember.read(.cloud(.downloaded(localBytes: 0, upload: .unknown)))
+    let r = CloudStatusReader.combinePackage(own: .cloud(up), children: [.stateless, nestedUnknown], packageBytes: 9, toleratesStatelessChildren: true)
+    #expect(r == .cloud(.downloaded(localBytes: 9, upload: .unknown)))
 }

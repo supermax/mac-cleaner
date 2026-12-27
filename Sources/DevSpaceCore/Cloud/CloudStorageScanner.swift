@@ -33,6 +33,8 @@ public struct CloudEnumeration: Sendable {
     public var errors: [URL]
     /// False when the walk was cancelled before it finished.
     public var isComplete: Bool
+    /// Packages found inside, when packages aren't listed as one item: their own cloud flags are checked too.
+    public var packages: [URL] = []
 
     public init(files: [URL], errors: [URL], isComplete: Bool = true) {
         self.files = files
@@ -74,8 +76,8 @@ public struct CloudProviderReport: Sendable {
     public var isComplete = true
     /// Any file reported cloud metadata.
     public var sawCloudMetadata = false
-    /// The drive's top level has a non-empty hidden folder. Those are left out of the totals, but Google Drive
-    /// keeps real shared content in some (.shortcut-targets-by-id), so such a folder is never offered for Trash.
+    /// The drive's top level has a non-empty hidden folder. Google Drive keeps real shared content in some
+    /// (.shortcut-targets-by-id, counted in the totals), so such a folder is never offered for Trash.
     public var hasHiddenContent = false
 
     /// A dated folder: possibly left from an earlier sign-in.
@@ -126,7 +128,7 @@ public struct CloudStorageScanner: Sendable {
                 continue
             }
             if values.isPackage == true { walker.skipDescendants() }
-            if CloudStorageScanner.ignoredNames.contains(url.lastPathComponent) { continue }
+            // Finder files are read too: any cloud metadata or failed read means the folder isn't proven unused.
             guard case .notCloud = status(url) else { return nil }
         }
         if failed.value { return nil }
@@ -168,7 +170,8 @@ public struct CloudStorageScanner: Sendable {
         where (try? child.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
             let folder = child.lastPathComponent
             let name = folder.split(separator: "-", maxSplits: 1).first.map(String.init) ?? folder
-            providers.append(CloudProvider(name: name, root: child, hasDatedSuffix: CloudProvider.hasDatedSuffix(folder)))
+            // Only Google Drive keeps an older sign-in's folder with a date added to its name.
+            providers.append(CloudProvider(name: name, root: child, hasDatedSuffix: name == "GoogleDrive" && CloudProvider.hasDatedSuffix(folder)))
         }
         let iCloud = home.appending(path: "Library/Mobile Documents/com~apple~CloudDocs")
         if FileManager.default.fileExists(atPath: iCloud.path) {
@@ -181,41 +184,60 @@ public struct CloudStorageScanner: Sendable {
     /// so they would otherwise block every folder.
     static let ignoredNames: Set<String> = [".DS_Store", "Icon\r"]
 
-    /// Walks `dir` without following symlinks or opening files. A package is listed as one item. Hidden folders at the top of a drive
-    /// (the provider's own .tmp and .Trash) are skipped. Stops early, marked incomplete, if the task is cancelled.
+    /// A drive's own scratch folders at its top level: left out of the report. Any other hidden folder there
+    /// (Google Drive's .shortcut-targets-by-id holds real shared files) is counted like the rest.
+    static let providerScratchNames: Set<String> = [".tmp", ".Trash", ".Trashes", ".Encrypted"]
+
+    /// Walks `dir` without following symlinks or opening files. A package is listed as one item. A drive's own
+    /// scratch folders at its top level are skipped. Stops early, marked incomplete, if the task is cancelled.
     public static let defaultEnumerate: CloudEnumerate = { dir in enumerate(dir, skipsTopLevelHidden: true) }
     /// Lists hidden folders too. Used before removing downloads, so a folder is refused as a whole.
     public static let fullEnumerate: CloudEnumerate = { dir in enumerate(dir, skipsTopLevelHidden: false) }
 
-    /// `skipsTopLevelHidden` is for a drive's root only; a package's contents are always read in full.
+    /// `skipsTopLevelHidden` (a drive's scratch folders) is for a drive's root only; a package's contents are always read in full.
     /// `collapsesPackages` lists a package as one item; false lists every file inside nested packages too.
     public static func enumerate(_ dir: URL, skipsTopLevelHidden: Bool, collapsesPackages: Bool = true) -> CloudEnumeration {
         final class Errors: @unchecked Sendable { var urls: [URL] = [] }
         let errors = Errors()
         var files: [URL] = []
+        var packages: [URL] = []
         let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .isPackageKey]
         guard let walker = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: keys, options: [],
                                                           errorHandler: { url, _ in errors.urls.append(url); return true }) else {
             return CloudEnumeration(files: [], errors: [dir])
         }
         var complete = true
+        var visited = 0
         while let url = walker.nextObject() as? URL {
-            if files.count % 500 == 0, Task.isCancelled { complete = false; break }
+            // Every entry counts, folders too, so a deep folder-only tree still stops promptly.
+            visited += 1
+            if visited % 500 == 0, Task.isCancelled { complete = false; break }
             let name = url.lastPathComponent
             guard let values = try? url.resourceValues(forKeys: Set(keys)) else { errors.urls.append(url); continue }
             if values.isDirectory == true {
-                if skipsTopLevelHidden, walker.level == 1, name.hasPrefix(".") { walker.skipDescendants(); continue }
+                if skipsTopLevelHidden, walker.level == 1, providerScratchNames.contains(name) { walker.skipDescendants(); continue }
                 // A package syncs as one item, and the files inside it carry no upload state of their own.
-                if collapsesPackages, values.isPackage == true, values.isSymbolicLink != true {
-                    walker.skipDescendants()
-                    files.append(url)
+                if values.isPackage == true, values.isSymbolicLink != true {
+                    if collapsesPackages {
+                        walker.skipDescendants()
+                        files.append(url)
+                    } else {
+                        packages.append(url)
+                    }
                 }
                 continue
             }
-            guard values.isRegularFile == true, values.isSymbolicLink != true, !ignoredNames.contains(name) else { continue }
+            guard values.isRegularFile == true, values.isSymbolicLink != true else { continue }
+            if ignoredNames.contains(name) {
+                // A Finder file is left out only once its metadata reads: a failed read still blocks.
+                if !CloudStatusReader.metadataIsReadable(url) { errors.urls.append(url) }
+                continue
+            }
             files.append(url)
         }
-        return CloudEnumeration(files: files, errors: errors.urls, isComplete: complete)
+        var listing = CloudEnumeration(files: files, errors: errors.urls, isComplete: complete)
+        listing.packages = packages
+        return listing
     }
 
     public func scan() -> [CloudProviderReport] { providers.map(report) }
@@ -332,8 +354,12 @@ public enum CloudEvictor {
     ) -> CloudEvictionResult {
         var result = CloudEvictionResult()
         for url in urls {
-            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey])
-            if values?.isDirectory == true, values?.isSymbolicLink != true, values?.isPackage != true {
+            // Without its type, a folder could be evicted as one file, bypassing the per-file checks: skip it.
+            guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey]) else {
+                result.skipped.append((url, reason: "Couldn't read what kind of item this is"))
+                continue
+            }
+            if values.isDirectory == true, values.isSymbolicLink != true, values.isPackage != true {
                 evictFolder(url, status: status, enumerate: enumerate, evict: evict, into: &result)
             } else {
                 evictFile(url, status: status, evict: evict, into: &result)

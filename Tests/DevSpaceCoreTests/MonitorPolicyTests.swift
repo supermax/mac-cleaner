@@ -177,3 +177,11 @@ private struct Driver {
     #expect(notify == nil)                        // still inside the back-off
     #expect(next.pendingLevel == .urgent)
 }
+
+@Test func recentUrgentAlertCoversWarning() {
+    var d = Driver()
+    #expect(d.check(15 * GB, at: 0) == .urgent)
+    #expect(d.check(30 * GB, at: 10) == nil)      // improves to warning, silent
+    #expect(d.check(30 * GB, at: 20) == nil)      // the urgent alert 20 minutes ago covers the warning
+    #expect(d.check(30 * GB, at: 12 * 60 + 1) == .warning) // the warning cooldown runs from the urgent alert
+}

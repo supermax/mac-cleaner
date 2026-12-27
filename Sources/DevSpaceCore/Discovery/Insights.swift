@@ -92,12 +92,14 @@ public enum InsightProvider {
             bytes: bytes, command: nil, previewCommand: nil, warning: nil)
     }
 
-    /// Runs the read-only simctl listings (10 s timeout each) and checks the Trash. Skips simctl when no
+    /// Runs the read-only simctl listings (10 s timeout each) and, unless `includesTrash` is false (the scan
+    /// measures it once itself), checks the Trash. Skips simctl when no
     /// Xcode with simctl is selected, so xcrun never shows the "install developer tools" prompt.
     public static func collect(
         developerDirectory: @Sendable () async -> String? = { await currentDeveloperDirectory() },
         run: @Sendable ([String]) async -> Data? = { await runProcess(executable: "/usr/bin/xcrun", arguments: $0, timeout: 10) },
-        trash: @Sendable () -> TrashSize = { DiskScanner.trashSize() }
+        trash: @Sendable () -> TrashSize = { DiskScanner.trashSize() },
+        includesTrash: Bool = true
     ) async -> [Insight] {
         var insights: [Insight] = []
         if await developerDirectory() != nil {
@@ -106,7 +108,7 @@ public enum InsightProvider {
                 insights.append(insight)
             }
         }
-        if let insight = self.trash(trash()) { insights.append(insight) }
+        if includesTrash, let insight = self.trash(trash()) { insights.append(insight) }
         return insights
     }
 

@@ -41,6 +41,7 @@ final class StorageMonitor: ObservableObject {
     private var itemsSubscription: AnyCancellable?
     private var started = false
     private var measuringTrash = false
+    private var lastTrashMeasure: Date?
 
     init() {
         self.settings = MonitorSettings.load(from: .standard)
@@ -55,7 +56,8 @@ final class StorageMonitor: ObservableObject {
                 case .failure(let error): return .failure(MonitorPostFailure(reason: error.reason))
                 }
             },
-            save: { state in MonitorSettings.saveState(state, to: .standard) })
+            save: { state in MonitorSettings.saveState(state, to: .standard) },
+            isMuted: { [weak self] in await !(self?.settings.notificationsEnabled ?? false) })
     }
 
     var isBundled: Bool { NotificationService.isAvailable }
@@ -124,26 +126,26 @@ final class StorageMonitor: ObservableObject {
         // Free space is a cheap volume query; the Trash walk happens off the main thread.
         pressure = DiskScanner.storagePressure(thresholds: settings.thresholds)
         Task {
-            if settings.notificationsEnabled {
-                let outcome = await runner.check(ignoreBackoff: manual)
-                if outcome.available != nil { lastCheck = .now }
-                if outcome.posted != nil { lastPostError = nil }
-                if let failure = outcome.failure, outcome.failure != NotificationError.notAuthorized(.denied).reason,
-                   failure != NotificationError.notAuthorized(.notDetermined).reason {
-                    lastPostError = failure
-                }
-            } else {
-                lastCheck = .now
+            // Runs with alerts off too, so the level (and a recovery) is tracked; the runner then posts nothing.
+            let outcome = await runner.check(ignoreBackoff: manual)
+            if outcome.available != nil { lastCheck = .now }
+            if outcome.posted != nil { lastPostError = nil }
+            if let failure = outcome.failure, outcome.failure != NotificationError.notAuthorized(.denied).reason,
+               failure != NotificationError.notAuthorized(.notDetermined).reason {
+                lastPostError = failure
             }
             pressure = DiskScanner.storagePressure(thresholds: settings.thresholds)
             authorizationStatus = await NotificationService.authorizationStatus()
-            measureTrash()
+            measureTrash(force: manual)
         }
     }
 
-    private func measureTrash() {
+    /// Walks the Trash at most every 30 minutes for scheduled checks (it can be large); "Check now" always does.
+    private func measureTrash(force: Bool) {
         guard !measuringTrash else { return }
+        if !force, let last = lastTrashMeasure, Date.now.timeIntervalSince(last) < 30 * 60 { return }
         measuringTrash = true
+        lastTrashMeasure = .now
         Task.detached(priority: .utility) {
             let size = DiskScanner.trashSize()
             await MainActor.run { [weak self] in

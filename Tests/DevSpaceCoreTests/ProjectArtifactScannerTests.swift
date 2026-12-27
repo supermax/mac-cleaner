@@ -10,7 +10,12 @@ private func touchAll(_ root: URL, daysAgo: Int) throws {
 }
 
 private func scan(_ root: URL, maxDepth: Int = 6, isOnBootVolume: @escaping @Sendable (URL) -> Bool = { _ in true }) -> [CleanupTarget] {
-    ProjectArtifactScanner(roots: [root], maxDepth: maxDepth, isOnBootVolume: isOnBootVolume).scan()
+    ProjectArtifactScanner(roots: [root], maxDepth: maxDepth, isOnBootVolume: isOnBootVolume).allowingTemporaryRoots().scan()
+}
+
+extension ProjectArtifactScanner {
+    /// Test fixtures live in the temporary folder, which real project roots may not.
+    func allowingTemporaryRoots() -> Self { var s = self; s.allowsTemporaryRoots = true; return s }
 }
 
 private func named(_ targets: [CleanupTarget], _ suffix: String) -> CleanupTarget? {
@@ -153,10 +158,10 @@ private func named(_ targets: [CleanupTarget], _ suffix: String) -> CleanupTarge
     ])
     let home = base.appending(path: "home")
     for root in [home, base, home.appending(path: "Library"), home.appending(path: "Library/Application Support")] {
-        let found = ProjectArtifactScanner(roots: [root], home: home, isOnBootVolume: { _ in true }).scan()
+        let found = ProjectArtifactScanner(roots: [root], home: home, isOnBootVolume: { _ in true }).allowingTemporaryRoots().scan()
         #expect(found.isEmpty, "root \(root.path) should be refused")
     }
-    let ok = ProjectArtifactScanner(roots: [home.appending(path: "Git")], home: home, isOnBootVolume: { _ in true }).scan()
+    let ok = ProjectArtifactScanner(roots: [home.appending(path: "Git")], home: home, isOnBootVolume: { _ in true }).allowingTemporaryRoots().scan()
     #expect(ok.count == 1)
 }
 
@@ -182,13 +187,13 @@ private func named(_ targets: [CleanupTarget], _ suffix: String) -> CleanupTarge
 @Test func projectTooLargeToCheckIsNotSelected() throws {
     let root = try Fixture.makeTree(["Game/Assets/a": 1, "Game/Assets/b": 1, "Game/Assets/c": 1, "Game/ProjectSettings/p.txt": 1, "Game/Library/x.bin": 10])
     try touchAll(root, daysAgo: 40)
-    let found = ProjectArtifactScanner(roots: [root], maxSourceEntries: 2, isOnBootVolume: { _ in true }).scan()
+    let found = ProjectArtifactScanner(roots: [root], maxSourceEntries: 2, isOnBootVolume: { _ in true }).allowingTemporaryRoots().scan()
     #expect(named(found, "/Game/Library")?.defaultSelected == false)
 }
 
 @Test func caseSensitiveVolumeMatchesExactNames() throws {
     let root = try Fixture.makeTree(["Crate/Cargo.toml": 1, "Crate/Target/main.rs": 1])
-    let exact = ProjectArtifactScanner(roots: [root], isCaseSensitive: { _ in true }, isOnBootVolume: { _ in true }).scan()
+    let exact = ProjectArtifactScanner(roots: [root], isCaseSensitive: { _ in true }, isOnBootVolume: { _ in true }).allowingTemporaryRoots().scan()
     #expect(named(exact, "/Crate/Target") == nil)
 }
 
@@ -207,6 +212,40 @@ private func named(_ targets: [CleanupTarget], _ suffix: String) -> CleanupTarge
     let home = base.appending(path: "home")
     let link = base.appending(path: "Projects")
     try FileManager.default.createSymbolicLink(at: link, withDestinationURL: home.appending(path: "Library/Application Support"))
+    #expect(ProjectArtifactScanner.refusalReason(for: link, home: home, allowsTemporary: true) != nil)
+    #expect(ProjectArtifactScanner.refusalReason(for: home.appending(path: "library/Application Support"), home: home, allowsTemporary: true) != nil)
+}
+
+// PR #2 round 2: /var, /tmp and the temporary folders hold app-managed files, not projects.
+@Test func temporaryAndVarRootsRefused() throws {
+    let home = URL(fileURLWithPath: "/Users/someone")
+    for path in ["/var", "/var/folders", "/private/var/folders", "/tmp", "/private/tmp", "/etc", NSTemporaryDirectory()] {
+        #expect(ProjectArtifactScanner.refusalReason(for: URL(fileURLWithPath: path), home: home) != nil, "\(path)")
+    }
+    let base = try Fixture.makeTree(["x/": 0])
+    let link = base.appending(path: "Projects")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: URL(fileURLWithPath: NSTemporaryDirectory()))
     #expect(ProjectArtifactScanner.refusalReason(for: link, home: home) != nil)
-    #expect(ProjectArtifactScanner.refusalReason(for: home.appending(path: "library/Application Support"), home: home) != nil)
+}
+
+// Editing a file in a source folder that shares a build-output name (Rust's src/bin) keeps the project active.
+@Test func sourceEditInBinFolderKeepsProjectActive() async throws {
+    let root = try Fixture.makeTree(["Crate/Cargo.toml": 1, "Crate/src/bin/main.rs": 1, "Crate/target/x.bin": 10])
+    try touchAll(root, daysAgo: 40)
+    try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: root.appending(path: "Crate/src/bin/main.rs").path)
+    let target = try #require(named(scan(root), "/Crate/target"))
+    let result = await ScanService(baseTargets: { [target] }, isOnBootVolume: { _ in true }).run()
+    #expect(result.items.first?.target.defaultSelected == false)
+}
+
+// A source folder that can't be read may hide recent edits: the output isn't ticked.
+@Test func unreadableSourceFolderKeepsOutputUnticked() throws {
+    let root = try Fixture.makeTree(["Crate/Cargo.toml": 1, "Crate/src/locked/a.rs": 1, "Crate/target/x.bin": 10])
+    try touchAll(root, daysAgo: 40)
+    let locked = root.appending(path: "Crate/src/locked")
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+    let target = try #require(named(scan(root), "/Crate/target"))
+    #expect(target.defaultSelected == false)
+    #expect(target.explanation.contains("Not ticked"))
 }

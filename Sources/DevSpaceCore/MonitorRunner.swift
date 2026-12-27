@@ -23,6 +23,7 @@ public actor MonitorRunner {
     private let readAvailable: @Sendable () async -> Int64?
     private let post: @Sendable (StoragePressure.Level, Int64) async -> Result<Void, MonitorPostFailure>
     private let save: @Sendable (MonitorState) async -> Void
+    private let isMuted: @Sendable () async -> Bool
     private let now: @Sendable () -> Date
     private var inFlight: Task<CheckOutcome, Never>?
 
@@ -32,8 +33,10 @@ public actor MonitorRunner {
         readAvailable: @escaping @Sendable () async -> Int64?,
         post: @escaping @Sendable (StoragePressure.Level, Int64) async -> Result<Void, MonitorPostFailure>,
         save: @escaping @Sendable (MonitorState) async -> Void,
+        isMuted: @escaping @Sendable () async -> Bool = { false },
         now: @escaping @Sendable () -> Date = { .now }
     ) {
+        self.isMuted = isMuted
         self.state = state
         self.thresholds = thresholds
         self.readAvailable = readAvailable
@@ -63,6 +66,13 @@ public actor MonitorRunner {
         var (notify, next) = MonitorPolicy.evaluate(available: available, state: input, thresholds: thresholds(), now: date)
         if ignoreBackoff { next.lastFailedAttempt = state.lastFailedAttempt }
         var outcome = CheckOutcome(available: available, level: next.observedLevel)
+        // Read the live setting right before posting: alerts turned off mid-check send nothing. A held-back
+        // alert is neither delivered nor owed, while the level is still tracked so recovery is noticed.
+        if notify != nil, await isMuted() {
+            state = next
+            await save(next)
+            return outcome
+        }
         if let notify {
             switch await post(notify, available) {
             case .success:

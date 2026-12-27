@@ -109,3 +109,15 @@ private func scanner(_ root: URL, downloads: URL? = nil, excluding: [URL] = [],
                              minimumBytes: Int64(MB), isOnBootVolume: { _ in true })
     #expect(s.scan().isEmpty)
 }
+
+// PR #2 round 2: a project folder configured through a symlink, or spelled in another case, is still excluded.
+@Test func excludedSymlinkOrRecasedRootIsHonoured() throws {
+    let root = try Fixture.makeTree(["Documents/Work/old.mov": 2 * MB, "Documents/Other/keep.mov": 2 * MB])
+    try Fixture.touch(root.appending(path: "Documents/Work/old.mov"), daysAgo: 200)
+    try Fixture.touch(root.appending(path: "Documents/Other/keep.mov"), daysAgo: 200)
+    let link = root.appending(path: "Projects")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root.appending(path: "Documents/Work"))
+    let docs = root.appending(path: "Documents")
+    #expect(scanner(docs, excluding: [link]).scan().map(\.title) == ["keep.mov"])
+    #expect(scanner(docs, excluding: [root.appending(path: "documents/WORK")]).scan().map(\.title) == ["keep.mov"])
+}

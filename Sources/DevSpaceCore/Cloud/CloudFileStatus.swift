@@ -65,7 +65,8 @@ public enum CloudStatusReader {
             guard measurement.isComplete else { return .unreadable(reason: "Couldn't read everything inside this package") }
             let listing = CloudStorageScanner.enumerate(url, skipsTopLevelHidden: false, collapsesPackages: false)
             guard listing.isComplete, listing.errors.isEmpty else { return .unreadable(reason: "Couldn't list everything inside this package") }
-            children = listing.files.map(member)
+            // Nested packages (an .app inside an .app) carry their own cloud flags, which count too.
+            children = listing.files.map(member) + listing.packages.map(directoryMember)
             packageBytes = measurement.bytes
             guard lstat(url.path, &info) == 0 else { return .unreadable(reason: "Couldn't read file information") }
         }
@@ -107,6 +108,27 @@ public enum CloudStatusReader {
             return .stateless
         }
         return .read(status(of: url))
+    }
+
+    /// A package inside a package: `.stateless` like a file, otherwise its own flags (`directoryStatus`).
+    static func directoryMember(_ url: URL) -> PackageMember {
+        var fresh = url
+        fresh.removeAllCachedResourceValues()
+        var info = stat()
+        if lstat(url.path, &info) == 0, info.st_flags & datalessFlag == 0,
+           let values = try? fresh.resourceValues(forKeys: keys), values.isUbiquitousItem == true,
+           values.ubiquitousItemDownloadingStatus == nil, values.ubiquitousItemIsUploaded == nil, values.ubiquitousItemIsUploading == nil {
+            return .stateless
+        }
+        return .read(directoryStatus(of: url))
+    }
+
+    /// True when the file's metadata, cloud keys included, can be read right now.
+    public static func metadataIsReadable(_ url: URL) -> Bool {
+        var fresh = url
+        fresh.removeAllCachedResourceValues()
+        var info = stat()
+        return lstat(url.path, &info) == 0 && (try? fresh.resourceValues(forKeys: keys)) != nil
     }
 
     /// True only for items under this user's ~/Library/Mobile Documents, compared by resolved path components.

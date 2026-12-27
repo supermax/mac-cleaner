@@ -52,7 +52,11 @@ public enum MonitorPolicy {
         if level > previous {
             notify = level
         } else if level == previous, level != .normal {
-            let last = level == .urgent ? state.lastUrgentNotification : state.lastWarningNotification
+            // An urgent alert also covers the warning level, so recovering from urgent to warning doesn't
+            // send a warning right away; its cooldown runs from whichever alert came last.
+            let last = level == .urgent
+                ? state.lastUrgentNotification
+                : [state.lastWarningNotification, state.lastUrgentNotification].compactMap { $0 }.max()
             let repeatAfter = level == .urgent ? urgentRepeat : warningRepeat
             if last.map({ now.timeIntervalSince($0) >= repeatAfter }) ?? true { notify = level }
         }
