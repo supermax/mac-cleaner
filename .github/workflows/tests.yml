@@ -1,0 +1,37 @@
+name: Tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  # pull_request (not pull_request_target): runs with a read-only token and no secrets, so fork PRs are safe.
+  pull_request:
+    branches: [main]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Unit and installer tests
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      # --all builds and signs the app first, which the installer tests need on a fresh runner.
+      - name: Build, unit and installer tests
+        run: ./scripts/test.sh --all

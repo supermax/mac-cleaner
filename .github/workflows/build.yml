@@ -1,0 +1,76 @@
+name: Build app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  # pull_request (not pull_request_target): runs with a read-only token and no secrets, so fork PRs are safe.
+  pull_request:
+    branches: [main]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and sign DevSpace.app
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Build, sign and zip
+        env:
+          # Passed through the environment, never pasted into the script text.
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [[ -n "$RELEASE_TAG" && ! "$RELEASE_TAG" =~ ^v?[0-9]+(\.[0-9]+)*$ ]]; then
+            echo "Release tag must look like v1.2.3, got: $RELEASE_TAG" >&2
+            exit 1
+          fi
+          ./scripts/package-app.sh "$RELEASE_TAG"
+
+      - name: Verify bundle
+        run: |
+          codesign --verify --deep --strict --verbose=2 dist/DevSpace.app
+          plutil -lint dist/DevSpace.app/Contents/Info.plist
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DevSpace-app
+          path: dist/DevSpace-*.zip
+          if-no-files-found: error
+
+  attach-to-release:
+    name: Attach zip to the release
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # only this job can change the release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DevSpace-app
+          path: dist
+
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$RELEASE_TAG" dist/DevSpace-*.zip --clobber

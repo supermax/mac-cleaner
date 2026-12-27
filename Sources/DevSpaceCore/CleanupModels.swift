@@ -1,20 +1,25 @@
 import Foundation
 
-enum CleanupCategory: String, CaseIterable, Hashable, Identifiable, Sendable {
+public enum CleanupCategory: String, CaseIterable, Hashable, Identifiable, Sendable {
     case xcode = "Xcode"
     case simulators = "Simulators"
     case unity = "Unity"
     case android = "Android"
     case containers = "Containers"
     case ide = "IDEs"
+    case aiAgents = "AI & agent apps"
     case packages = "Package caches"
     case languages = "Language tools"
     case virtualMachines = "Virtual machines"
     case browsers = "Browsers"
     case downloads = "Downloads"
+    case projects = "Project build output"
+    case apps = "Unused apps"
+    case largeFiles = "Large files"
+    case cloud = "Cloud drives"
 
-    var id: String { rawValue }
-    var icon: String {
+    public var id: String { rawValue }
+    public var icon: String {
         switch self {
         case .xcode: "hammer.fill"
         case .simulators: "iphone"
@@ -22,14 +27,19 @@ enum CleanupCategory: String, CaseIterable, Hashable, Identifiable, Sendable {
         case .android: "antenna.radiowaves.left.and.right"
         case .containers: "shippingbox.fill"
         case .ide: "chevron.left.forwardslash.chevron.right"
+        case .aiAgents: "sparkles"
         case .packages: "shippingbox.fill"
         case .languages: "curlybraces"
         case .virtualMachines: "macbook.and.iphone"
         case .browsers: "globe"
         case .downloads: "arrow.down.circle.fill"
+        case .projects: "folder.badge.gearshape"
+        case .apps: "app.dashed"
+        case .largeFiles: "doc.fill"
+        case .cloud: "icloud"
         }
     }
-    var tint: String {
+    public var tint: String {
         switch self {
         case .xcode: "blue"
         case .simulators: "purple"
@@ -37,20 +47,25 @@ enum CleanupCategory: String, CaseIterable, Hashable, Identifiable, Sendable {
         case .android: "green"
         case .containers: "teal"
         case .ide: "pink"
+        case .aiAgents: "indigo"
         case .packages: "yellow"
         case .languages: "mint"
         case .virtualMachines: "red"
         case .browsers: "cyan"
         case .downloads: "indigo"
+        case .projects: "brown"
+        case .apps: "gray"
+        case .largeFiles: "purple"
+        case .cloud: "blue"
         }
     }
 }
 
-enum CleanupSafety: Equatable, Sendable {
+public enum CleanupSafety: Equatable, Sendable {
     case regenerable
     case reviewRequired
 
-    var label: String {
+    public var label: String {
         switch self {
         case .regenerable: "Regenerable cache"
         case .reviewRequired: "Review required"
@@ -58,17 +73,38 @@ enum CleanupSafety: Equatable, Sendable {
     }
 }
 
-struct CleanupTarget: Identifiable, Sendable {
-    let id: String
-    let title: String
-    let explanation: String
-    let relativePath: String
-    let category: CleanupCategory
-    let defaultSelected: Bool
-    let safety: CleanupSafety
-    let absolutePath: String?
+/// How a target is offered for cleanup.
+public enum TargetExpansion: Sendable {
+    /// The folder is one item.
+    case whole
+    /// Each direct child of the folder is its own item; the folder itself is never offered.
+    case children
+}
 
-    init(
+public struct CleanupTarget: Identifiable, Sendable {
+    public var id: String
+    public var title: String
+    public var explanation: String
+    public var relativePath: String
+    public var category: CleanupCategory
+    public var defaultSelected: Bool
+    public var safety: CleanupSafety
+    public var absolutePath: String?
+    public var expansion: TargetExpansion
+    /// Bundle-id prefixes of apps that should be quit before this target is moved.
+    public var relatedBundleIDPrefixes: [String]
+    /// Extra checks run when the confirmation opens. A list, so merging keeps every check.
+    public var inUseChecks: [InUseCheck] = []
+    /// Shown with its size only. It can't be ticked and is never moved to Trash; review it in Finder.
+    public var isReportOnly: Bool = false
+    /// When set, the item is preselected only if nothing inside it changed after this date
+    /// (checked after measuring, so a recently used build folder stays unticked).
+    public var selectOnlyIfUnchangedSince: Date?
+    /// When set, the item is dropped if it measures smaller than this. Lets a scanner filter by size
+    /// without measuring the item a second time.
+    public var minimumBytes: Int64?
+
+    public init(
         id: String,
         title: String,
         explanation: String,
@@ -76,7 +112,8 @@ struct CleanupTarget: Identifiable, Sendable {
         category: CleanupCategory,
         defaultSelected: Bool,
         safety: CleanupSafety,
-        absolutePath: String? = nil
+        absolutePath: String? = nil,
+        expansion: TargetExpansion = .whole
     ) {
         self.id = id
         self.title = title
@@ -86,14 +123,57 @@ struct CleanupTarget: Identifiable, Sendable {
         self.defaultSelected = defaultSelected
         self.safety = safety
         self.absolutePath = absolutePath
+        self.expansion = expansion
+        self.relatedBundleIDPrefixes = RunningAppMatcher.prefixes(for: category)
     }
 
-    var url: URL {
-        if let absolutePath { return URL(fileURLWithPath: absolutePath, isDirectory: true) }
+    /// For `.children`, one unselected target per direct child (hidden files and `.localized` skipped),
+    /// or the folder itself as a size-only item when it exists but can't be listed.
+    /// For `.whole`, `[self]`.
+    public func expanded() -> [CleanupTarget] {
+        guard expansion == .children else { return [self] }
+        let entries: [URL]
+        do {
+            entries = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        } catch {
+            // Missing folder: nothing to show. Existing but unreadable (e.g. privacy settings): show the
+            // folder itself, size-only, so it is flagged as unreadable instead of silently disappearing.
+            guard (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil else { return [] }
+            var placeholder = self
+            placeholder.isReportOnly = true
+            placeholder.defaultSelected = false
+            return [placeholder]
+        }
+        return entries
+            .filter { $0.lastPathComponent != ".localized" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .map { child in
+                CleanupTarget(
+                    id: "\(id)/\(child.lastPathComponent)",
+                    title: "\(title) · \(child.lastPathComponent)",
+                    explanation: explanation,
+                    relativePath: "",
+                    category: category,
+                    defaultSelected: false,
+                    safety: safety,
+                    absolutePath: child.path)
+                .withChecks(from: self)
+            }
+    }
+
+    private func withChecks(from parent: CleanupTarget) -> CleanupTarget {
+        var copy = self
+        copy.relatedBundleIDPrefixes = parent.relatedBundleIDPrefixes
+        copy.inUseChecks = parent.inUseChecks
+        return copy
+    }
+
+    public var url: URL {
+        if let absolutePath { return URL(fileURLWithPath: absolutePath) }
         return FileManager.default.homeDirectoryForCurrentUser.appending(path: relativePath)
     }
 
-    static let defaults: [CleanupTarget] = [
+    public static let defaults: [CleanupTarget] = [
         .init(id: "derived-data", title: "Derived Data", explanation: "Xcode build products, indexes, and logs. Recreated on the next build.", relativePath: "Library/Developer/Xcode/DerivedData", category: .xcode, defaultSelected: true, safety: .regenerable),
         .init(id: "xcode-docs", title: "Xcode Documentation Cache", explanation: "Downloaded documentation and search indexes. Xcode redownloads it as required.", relativePath: "Library/Developer/Shared/Documentation/DocSets", category: .xcode, defaultSelected: true, safety: .regenerable),
         .init(id: "xcode-archives", title: "Old Xcode Archives", explanation: "Archived app builds. Keep any archive you need for symbolication or export.", relativePath: "Library/Developer/Xcode/Archives", category: .xcode, defaultSelected: false, safety: .reviewRequired),
@@ -110,6 +190,13 @@ struct CleanupTarget: Identifiable, Sendable {
         .init(id: "jetbrains-cache", title: "JetBrains IDE Cache", explanation: "Indexes and caches for Rider, IntelliJ, and other JetBrains tools. IDEs rebuild them.", relativePath: "Library/Caches/JetBrains", category: .ide, defaultSelected: true, safety: .regenerable),
         .init(id: "vscode-cache", title: "VS Code Cache", explanation: "Cached editor content and GPU data; extensions and settings are not included.", relativePath: "Library/Application Support/Code/Cache", category: .ide, defaultSelected: true, safety: .regenerable),
         .init(id: "vscode-cached-data", title: "VS Code Cached Data", explanation: "Regenerable Electron and extension cache data; settings and extensions are not included.", relativePath: "Library/Application Support/Code/CachedData", category: .ide, defaultSelected: true, safety: .regenerable),
+        .init(id: "codex-desktop-cache", title: "Codex Desktop Cache", explanation: "Cached workspace metadata and update downloads. Your account, conversations, projects, and local source folders are not included.", relativePath: "Library/Caches/com.openai.codex", category: .aiAgents, defaultSelected: true, safety: .regenerable),
+        .init(id: "codex-shared-cache", title: "Codex Shared Cache", explanation: "Cached Codex resources. The app recreates these files when required.", relativePath: "Library/Caches/Codex", category: .aiAgents, defaultSelected: true, safety: .regenerable),
+        .init(id: "chatgpt-helper-cache", title: "ChatGPT Desktop Cache", explanation: "Temporary ChatGPT helper cache. Your account, conversations, and uploaded files are not included.", relativePath: "Library/Caches/ChatGPTHelper", category: .aiAgents, defaultSelected: true, safety: .regenerable),
+        .init(id: "claude-desktop-cache", title: "Claude Desktop Cache", explanation: "Temporary Claude desktop cache and updater data. Your account, conversations, and projects are not included.", relativePath: "Library/Caches/com.anthropic.claudefordesktop", category: .aiAgents, defaultSelected: true, safety: .regenerable),
+        .init(id: "claude-cli-cache", title: "Claude CLI Package Cache", explanation: "Downloaded Node.js support files for Claude CLI. They are restored automatically when needed.", relativePath: "Library/Caches/claude-cli-nodejs", category: .aiAgents, defaultSelected: true, safety: .regenerable),
+        .init(id: "orca-cache", title: "Orca Cache", explanation: "Temporary Orca cache files. The app recreates them; workspace and account data are not included.", relativePath: "Library/Caches/com.stablyai.orca", category: .aiAgents, defaultSelected: true, safety: .regenerable),
+        .init(id: "cursor-compile-cache", title: "Cursor Compile Cache", explanation: "Cached Cursor runtime compilation output. Cursor recreates it automatically.", relativePath: "Library/Caches/cursor-compile-cache", category: .aiAgents, defaultSelected: true, safety: .regenerable),
         .init(id: "npm-cache", title: "npm Cache", explanation: "Downloaded Node package tarballs. npm fetches packages again on demand.", relativePath: ".npm", category: .packages, defaultSelected: true, safety: .regenerable),
         .init(id: "yarn-cache", title: "Yarn Cache", explanation: "Downloaded Yarn packages. Yarn restores them from lockfiles and registries.", relativePath: "Library/Caches/Yarn", category: .packages, defaultSelected: true, safety: .regenerable),
         .init(id: "pnpm-store", title: "pnpm Package Store", explanation: "Shared downloaded package content. pnpm recreates it on the next install.", relativePath: "Library/pnpm/store", category: .packages, defaultSelected: true, safety: .regenerable),
@@ -122,16 +209,24 @@ struct CleanupTarget: Identifiable, Sendable {
         .init(id: "homebrew-cache", title: "Homebrew Downloads", explanation: "Downloaded formula bottles and source archives. Homebrew downloads them again if required.", relativePath: "Library/Caches/Homebrew", category: .languages, defaultSelected: true, safety: .regenerable),
         .init(id: "docker-logs", title: "Docker Desktop Logs", explanation: "Diagnostic logs from Docker Desktop. Containers, images, and volumes are not included.", relativePath: "Library/Containers/com.docker.docker/Data/log", category: .containers, defaultSelected: true, safety: .regenerable),
         .init(id: "docker-managed-data", title: "Docker Desktop Managed Data", explanation: "Docker images, containers, volumes, and VM disk data. Quit Docker first; removing it resets Docker Desktop.", relativePath: "Library/Containers/com.docker.docker/Data/vms", category: .containers, defaultSelected: false, safety: .reviewRequired),
-        .init(id: "parallels-vms", title: "Parallels Virtual Machines", explanation: "Complete Parallels VM bundles. Remove only machines you no longer need.", relativePath: "Parallels", category: .virtualMachines, defaultSelected: false, safety: .reviewRequired),
-        .init(id: "virtualbox-vms", title: "VirtualBox VMs", explanation: "Complete VirtualBox VM images. Remove only machines you no longer need.", relativePath: "VirtualBox VMs", category: .virtualMachines, defaultSelected: false, safety: .reviewRequired),
-        .init(id: "vmware-vms", title: "VMware Virtual Machines", explanation: "Complete VMware VM bundles. Remove only machines you no longer need.", relativePath: "Documents/Virtual Machines.localized", category: .virtualMachines, defaultSelected: false, safety: .reviewRequired),
-        .init(id: "downloads", title: "Downloads", explanation: "Your Downloads folder. This is never selected automatically.", relativePath: "Downloads", category: .downloads, defaultSelected: false, safety: .reviewRequired)
+        .init(id: "parallels-vms", title: "Parallels Virtual Machines", explanation: "Complete Parallels VM bundles. Remove only machines you no longer need.", relativePath: "Parallels", category: .virtualMachines, defaultSelected: false, safety: .reviewRequired, expansion: .children),
+        .init(id: "virtualbox-vms", title: "VirtualBox VMs", explanation: "Complete VirtualBox VM images. Remove only machines you no longer need.", relativePath: "VirtualBox VMs", category: .virtualMachines, defaultSelected: false, safety: .reviewRequired, expansion: .children),
+        .init(id: "vmware-vms", title: "VMware Virtual Machines", explanation: "Complete VMware VM bundles. Remove only machines you no longer need.", relativePath: "Documents/Virtual Machines.localized", category: .virtualMachines, defaultSelected: false, safety: .reviewRequired, expansion: .children),
+        {
+            var downloads = CleanupTarget(id: "downloads", title: "Downloads", explanation: "Everything in your Downloads folder. Shown for its size only: DevSpace never moves it to Trash. Open it in Finder to review what you still need.", relativePath: "Downloads", category: .downloads, defaultSelected: false, safety: .reviewRequired)
+            downloads.isReportOnly = true
+            return downloads
+        }()
     ]
 
     /// Finds only known Unity/Xcode output inside the current user's temporary directory.
     /// It deliberately never exposes the complete macOS temporary tree as a cleanup target.
-    static func temporaryBuildArtifacts() -> [CleanupTarget] {
-        let temporaryDirectory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).standardizedFileURL
+    public static func temporaryBuildArtifacts(in directory: URL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)) -> [CleanupTarget] {
+        // NSTemporaryDirectory() is /var/folders/…, a symlink to /private/var/folders/…. Resolve with realpath:
+        // URL.resolvingSymlinksInPath() strips the /private prefix again.
+        guard let resolved = realpath(directory.path, nil) else { return [] }
+        defer { free(resolved) }
+        let temporaryDirectory = URL(fileURLWithPath: String(cString: resolved), isDirectory: true)
         guard temporaryDirectory.path.hasPrefix("/private/var/folders/") else { return [] }
         let manager = FileManager.default
         guard let entries = try? manager.contentsOfDirectory(
@@ -174,8 +269,36 @@ struct CleanupTarget: Identifiable, Sendable {
     }
 }
 
-struct ScannedTarget: Identifiable, Sendable {
-    let target: CleanupTarget
-    let bytes: Int64
-    var id: String { target.id }
+public struct ScannedTarget: Identifiable, Sendable {
+    public let target: CleanupTarget
+    public let bytes: Int64
+    public let lastModified: Date?
+    /// False when part of the item couldn't be read. Such items are never preselected.
+    public var isComplete: Bool
+    /// Hard-linked files inside this item (`st_nlink > 1`) and their allocated sizes.
+    public var sharedInodes: [InodeKey: Int64]
+    /// True when there were too many hard-linked files to record them all.
+    public var sharedInodesTruncated: Bool
+    public var id: String { target.id }
+    /// The item's path in comparable form (see `TargetSet.canonicalComponents`), worked out once.
+    public let pathKey: [String]
+
+    public init(target: CleanupTarget, bytes: Int64, lastModified: Date?, isComplete: Bool = true,
+                sharedInodes: [InodeKey: Int64] = [:], sharedInodesTruncated: Bool = false) {
+        self.target = target
+        self.bytes = bytes
+        self.lastModified = lastModified
+        self.isComplete = isComplete
+        self.sharedInodes = sharedInodes
+        self.sharedInodesTruncated = sharedInodesTruncated
+        self.pathKey = TargetSet.canonicalComponents(target.url.path)
+    }
+
+    public init(target: CleanupTarget, measurement: DiskMeasurement) {
+        self.init(target: target, bytes: measurement.bytes, lastModified: measurement.lastModified, isComplete: measurement.isComplete,
+                  sharedInodes: measurement.sharedInodes, sharedInodesTruncated: measurement.sharedInodesTruncated)
+    }
+
+    /// Bytes of hard-linked files: Trash frees these only when no other link remains.
+    public var sharedBytes: Int64 { sharedInodes.values.reduce(0, +) }
 }
